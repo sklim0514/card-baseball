@@ -1,0 +1,16 @@
+{
+  "name": "카드 야구 리그",
+  "short_name": "카드 야구",
+  "description": "선수팩을 뜯고 내 팀으로 9회 승부를 하는 카드 야구 게임",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a1026",
+  "theme_color": "#0a1026",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

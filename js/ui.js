@@ -1,0 +1,501 @@
+// ui.js — 화면 흐름: 시작, 튜토리얼, 선수팩, 로비, 선수단, 리그, 결과
+'use strict';
+
+const UI = (() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+  let st = Store.state, current = 'scr-title', toastTimer = 0, gameOpts = null;
+  const myTeam = () => teamById(st.team);
+  const TUT_COINS = 500, SEASON_REWARD = [1500, 900, 600, 400, 300];
+
+  /* ---------- 공통 ---------- */
+  function show(id) {
+    current = id;
+    $$('.screen').forEach((s) => s.classList.toggle('on', s.id === id));
+    $('#bg').style.display = id === 'scr-game' ? 'none' : '';
+    Sfx.songStop(0.3); clearTimeout(songTimer);
+    if (id !== 'scr-game') drawBg();
+    window.scrollTo(0, 0);
+  }
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+  }
+  // 간단한 대화상자. [data-v] 버튼을 누르면 그 값으로 닫힌다
+  function modal(html, wire) {
+    const m = $('#modal');
+    m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true">${html}</div>`;
+    m.hidden = false;
+    return new Promise((res) => {
+      const close = (v) => { m.hidden = true; m.innerHTML = ''; m.onclick = null; res(v); };
+      m.onclick = (e) => {
+        if (e.target === m) return close(null);
+        const b = e.target.closest('[data-v]'); if (b) close(b.dataset.v);
+      };
+      if (wire) wire($('.modal-box', m), close);
+      const first = $('button', m); if (first) first.focus();
+    });
+  }
+  function drawBg() {
+    const c = $('#bg'), w = window.innerWidth, h = window.innerHeight, d = Math.min(2, window.devicePixelRatio || 1);
+    if (!w || !h) return;
+    c.width = Math.round(w * d); c.height = Math.round(h * d);
+    const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0);
+    Field.setSize(w, h); Field.setCam(1); Field.draw(x, { time: 0 });
+  }
+  function drawChibi(canvas, card, team, scale, dx = 0) {
+    const x = canvas.getContext('2d');
+    x.save(); x.translate(canvas.width / 2 + dx, canvas.height - 6); x.scale(scale, scale);
+    Art.cardFigure(x, card, team, 1.7);
+    x.restore();
+  }
+  function drawTitleArt() {
+    const c = $('#titleArt'), x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    [['b04', 'busan', 2.25], ['p02', 'gwangju', 2.4], ['b01', 'seoul', 2.75], ['p01', 'daegu', 2.4], ['b05', 'daejeon', 2.25]].forEach(([id, tid, sc], i) => {
+      const card = cardById(id);
+      x.save(); x.translate(110 + i * 170, 292); x.scale(sc, sc);
+      Art.cardFigure(x, card, teamById(tid), 1.7);
+      x.restore();
+    });
+  }
+  const tagOf = (c) => (c.kind === 'pit'
+    ? c.pitches.map((k) => PITCH_TYPES[k].name).join(' · ')
+    : ['장타형 타자', '수비형 타자', '주루형 타자'][c.s.indexOf(Math.max(...c.s))]);
+
+  // 선수 카드
+  function cardEl(id, opts = {}) {
+    const base = cardById(id), p = st.owned[id] ? Store.live(id) : base, team = myTeam() || TEAMS[0];
+    const names = base.kind === 'bat' ? BAT_STATS : PIT_STATS;
+    const el = document.createElement(opts.button ? 'button' : 'div');
+    if (opts.button) el.type = 'button';
+    el.className = `card g-${base.g}` + (opts.cls ? ' ' + opts.cls : '');
+    el.dataset.id = id;
+    el.innerHTML = `
+      <div class="card-top"><span class="card-grade">${GRADES[base.g].name}</span><span class="card-role">${base.kind === 'bat' ? '타자' : '투수'} · ${base.hand === 'L' ? '좌' : '우'}${base.kind === 'bat' ? '타' : '투'}</span></div>
+      <div class="card-art"><canvas width="300" height="240"></canvas><span class="card-no">${base.no}</span>${opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : ''}</div>
+      <div class="card-name">${esc(base.name)}</div>
+      <ul class="card-stats">${names.map((n, i) => `<li><span>${n}</span><i><u style="width:${p.s[i]}%"></u></i><b>${p.s[i]}</b></li>`).join('')}</ul>
+      <div class="card-tag">${esc(tagOf(base))}</div>`;
+    Art.cardArt($('canvas', el), base, team);
+    return el;
+  }
+  function topbar(sel, o = {}) {
+    const t = myTeam();
+    $(sel).innerHTML = `
+      ${o.back ? '<button type="button" class="tb-back" data-go="lobby">◀ 로비</button>' : `<div class="tb-team">${emblemSVG(t, 34)}<b>${esc(t.full)}</b></div>`}
+      <h1 class="tb-title">${esc(o.title || '')}</h1>
+      <div class="tb-right"><span class="coins"><i class="coin"></i><b>${st.coins.toLocaleString('ko-KR')}</b></span>
+      <button type="button" class="tb-btn" data-act="sound">${st.sound ? '소리 켬' : '소리 끔'}</button><claude-share></claude-share></div>`;
+  }
+
+  /* ---------- 시작 ---------- */
+  function titleNote() {
+    const n = $('#titleNote');
+    if (st.team && st.tutorial.done) n.innerHTML = `${esc(myTeam().full)} 감독님, 이어서 할 수 있어요. <button type="button" class="link" id="btnReset">처음부터 다시 하기</button>`;
+    else n.textContent = '처음이라면 튜토리얼부터 차근차근 알려 드려요';
+  }
+  function enter() {
+    if (st.tutorial.done) return lobby();
+    if (!st.team) return tutWelcome();
+    if (!st.starter) return tutPack();
+    return tutLineup();
+  }
+
+  /* ---------- 튜토리얼 ---------- */
+  const tutHTML = (html) => { show('scr-tut'); $('#tut').innerHTML = html; $('#tut').scrollTop = 0; };
+  function tutWelcome() {
+    tutHTML(`<div class="panel center">
+      <p class="kicker">튜토리얼</p>
+      <h2 class="welcome">환영합니다</h2>
+      <p class="desc">감독님, 카드 야구 리그에 오신 걸 환영해요.<br>팀을 정하고, 선수팩을 뜯고, 리그 우승에 도전해 보세요.</p>
+      <ol class="steps"><li>팀 정하기</li><li>선수팩 뜯기</li><li>라인업 확인</li><li>타격 연습</li><li>투구 연습</li></ol>
+      <button type="button" class="btn big" id="next">다음</button></div>`);
+    $('#next').onclick = () => { Sfx.click(); tutTeam(); };
+  }
+  function tutTeam() {
+    let sel = null;
+    tutHTML(`<div class="panel wide">
+      <p class="kicker">튜토리얼 1 / 5</p><h2>팀을 정하세요</h2>
+      <p class="desc">어느 팀의 감독이 될까요? 선수들이 이 팀 유니폼을 입어요.</p>
+      <div class="teams" role="radiogroup" aria-label="팀 선택">${TEAMS.map((t) => `
+        <button type="button" class="team" role="radio" aria-checked="false" data-id="${t.id}" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
+          <canvas width="150" height="170"></canvas>${emblemSVG(t, 44)}<b>${esc(t.city)}</b><span>${esc(t.nick)}</span></button>`).join('')}</div>
+      <button type="button" class="btn big" id="next" disabled>팀을 골라 주세요</button></div>`);
+    const sample = cardById('b06');
+    $$('.team').forEach((b) => {
+      drawChibi($('canvas', b), sample, teamById(b.dataset.id), 1.5, -4);
+      b.onclick = () => {
+        sel = b.dataset.id; Sfx.click();
+        $$('.team').forEach((o) => { const on = o === b; o.classList.toggle('on', on); o.setAttribute('aria-checked', on); });
+        const n = $('#next'); n.disabled = false; n.textContent = `${teamById(sel).full}(으)로 결정`;
+      };
+    });
+    $('#next').onclick = () => { if (!sel) return; st.team = sel; Store.save(true); Sfx.click(); tutPack(); };
+  }
+
+  function tutPack() {
+    const t = myTeam();
+    const strip = '<div class="strip"><span class="cut">✂</span><b>뜯는 곳</b><span class="arrows">▶ ▶ ▶</span></div>';
+    tutHTML(`<div class="panel center">
+      <p class="kicker">튜토리얼 2 / 5</p><h2>선수 10명 패키지를 뜯으세요</h2>
+      <p class="desc">팩 위쪽 <b>뜯는 곳</b>을 왼쪽에서 오른쪽으로 쭉 밀어 주세요.</p>
+      <div class="pack-stage"><div class="pack" id="pack" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
+        <div class="pack-glow"></div>
+        <div class="pack-peek"><i></i><i></i><i></i></div>
+        <div class="pack-body"><div class="pack-label">${emblemSVG(t, 70)}<strong>선수팩</strong><span>PLAYER PACK</span><em>선수 10명</em></div><div class="pack-crimp"></div></div>
+        <div class="pack-top">${strip}</div>
+        <div class="pack-top torn" aria-hidden="true">${strip}</div>
+      </div></div>
+      <button type="button" class="btn ghost" id="packAuto">눌러서 뜯기</button></div>`);
+    const pack = $('#pack');
+    let p = 0, drag = false, done = false;
+    const open = () => {
+      if (done) return; done = true; Sfx.rip();
+      pack.classList.add('open'); $('#packAuto').disabled = true;
+      const ids = drawStarterPack(); Store.grantPack(ids); Store.save(true);
+      setTimeout(() => { if (current === 'scr-tut') tutReveal(ids); }, 1500);
+    };
+    const setP = (v) => {
+      if (done || v <= p) return;
+      if (Math.floor(v * 10) > Math.floor(p * 10)) Sfx.tear();
+      p = Math.min(1, v); pack.style.setProperty('--p', p.toFixed(3)); pack.classList.add('tearing');
+      if (p >= 0.96) open();
+    };
+    const move = (e) => {
+      const r = pack.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+      setP(Math.min(x + 0.03, p + 0.4));   // 뜯긴 자리에서 이어서 뜯긴다 (빠르게 밀어도 끊기지 않게)
+    };
+    const finish = () => {
+      const t0 = performance.now(), from = p;
+      const step = (now) => { setP(lerp(from, 1, Math.min(1, (now - t0) / (650 * (1 - from) + 120)))); if (!done) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    };
+    const up = () => { if (drag && p >= 0.55) finish(); drag = false; };   // 절반 넘게 뜯었으면 나머지는 저절로
+    pack.addEventListener('pointerdown', (e) => { drag = true; try { pack.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ } move(e); e.preventDefault(); });
+    pack.addEventListener('pointermove', (e) => { if (drag) move(e); });
+    pack.addEventListener('pointerup', up);
+    pack.addEventListener('pointercancel', () => { drag = false; });
+    $('#packAuto').onclick = finish;
+  }
+
+  function tutReveal(ids) {
+    const t = myTeam();
+    let i = 0, flipped = false;
+    tutHTML(`<div class="panel center">
+      <p class="kicker">튜토리얼 2 / 5</p><h2>어떤 선수가 나올까요?</h2>
+      <div class="rv-stage" id="rvStage"><button type="button" class="flip" id="flip" aria-label="카드 뒤집기"><span class="flip-in">
+        <span class="flip-back cardback" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">${emblemSVG(t, 84)}<b>선수팩</b></span>
+        <span class="flip-front" id="rvFront"></span></span></button></div>
+      <p class="rv-hint"><span id="rvHint">카드를 눌러 뒤집으세요</span> <b id="rvCount">1 / ${ids.length}</b></p>
+      <div class="rv-tray" id="rvTray"></div>
+      <button type="button" class="btn ghost" id="rvAll">모두 열기</button></div>`);
+    const flip = $('#flip'), stage = $('#rvStage');
+    const load = () => {
+      flipped = false; flip.classList.remove('flipped'); stage.className = 'rv-stage';
+      const f = $('#rvFront'); f.innerHTML = ''; f.appendChild(cardEl(ids[i]));
+      $('#rvHint').textContent = '카드를 눌러 뒤집으세요'; $('#rvCount').textContent = `${i + 1} / ${ids.length}`;
+    };
+    flip.onclick = () => {
+      const c = cardById(ids[i]);
+      if (!flipped) {
+        flipped = true; flip.classList.add('flipped'); stage.classList.add('glow-' + c.g);
+        Sfx.flip(); Sfx.reveal(GRADES[c.g].rank);
+        $('#rvHint').textContent = i === ids.length - 1 ? '눌러서 마무리' : '눌러서 다음 카드';
+      } else {
+        const th = document.createElement('i'); th.className = 'thumb g-' + c.g; th.textContent = c.name; $('#rvTray').appendChild(th);
+        i++; Sfx.click();
+        if (i >= ids.length) tutSummary(ids); else load();
+      }
+    };
+    $('#rvAll').onclick = () => { Sfx.click(); tutSummary(ids); };
+    load();
+  }
+  function tutSummary(ids) {
+    tutHTML(`<div class="panel wide">
+      <p class="kicker">튜토리얼 2 / 5</p><h2>새 선수 10명이 합류했어요</h2>
+      <p class="desc">타자 9명과 선발 투수 1명이에요. 카드 그림 아래 숫자가 능력치이고, 100이 최고예요.</p>
+      <div class="cards" id="sumGrid"></div>
+      <button type="button" class="btn big" id="next">다음</button></div>`);
+    const grid = $('#sumGrid');
+    ids.slice().reverse().forEach((id) => grid.appendChild(cardEl(id)));
+    $('#next').onclick = () => { Sfx.click(); tutLineup(); };
+  }
+  function tutLineup() {
+    const r = Game.userRoster();
+    tutHTML(`<div class="panel wide">
+      <p class="kicker">튜토리얼 3 / 5</p><h2>라인업을 확인하세요</h2>
+      <p class="desc">타순과 수비 위치는 자동으로 짜 두었어요. 타순은 나중에 선수단 화면에서 바꿀 수 있어요.</p>
+      <dl class="statguide">
+        <div><dt>파워</dt><dd>높을수록 타구가 멀리 날아가 홈런이 잘 나와요</dd></div>
+        <div><dt>수비</dt><dd>상대 타구를 잡아 아웃으로 만들어요</dd></div>
+        <div><dt>주력</dt><dd>내야 안타를 만들고 한 베이스 더 달려요</dd></div>
+        <div><dt>구속 · 제구 · 변화</dt><dd>투수 공의 빠르기, 정확도, 변화구가 꺾이는 정도예요</dd></div>
+      </dl>
+      <ol class="lineup">${r.batters.map((b, i) => `<li><span class="ord">${i + 1}</span><b>${esc(b.name)}</b><em>${b.pos}</em><span class="nums">파워 ${b.s[0]} · 수비 ${b.s[1]} · 주력 ${b.s[2]}</span></li>`).join('')}
+        <li class="pit"><span class="ord">P</span><b>${esc(r.pitcher.name)}</b><em>선발 투수</em><span class="nums">구속 ${r.pitcher.s[0]} · 제구 ${r.pitcher.s[1]} · 변화 ${r.pitcher.s[2]}</span></li></ol>
+      <button type="button" class="btn big" id="next">타격 연습 하러 가기</button></div>`);
+    $('#next').onclick = () => { Sfx.click(); tutBat(); };
+  }
+  function practice(mode, text, isDone, next) {
+    show('scr-game');
+    const coach = $('#coach'); coach.hidden = false;
+    let ended = false; const prog = { n: 0, hits: 0 };
+    const paint = () => { coach.innerHTML = `${text(prog)}<button type="button" class="btn small ghost" id="skip">건너뛰기</button>`; };
+    const end = () => { if (ended) return; ended = true; Game.stop(); coach.hidden = true; next(); };
+    coach.onclick = (e) => { if (e.target.id === 'skip') { Sfx.click(); end(); } };
+    paint();
+    Game.start({
+      state: Game.practiceState(st.team, mode), practice: mode,
+      onEvent: (name, d) => {
+        if (ended || (mode === 'pitch' && d.mine) || (mode === 'bat' && !d.mine)) return;
+        prog.n++; if (d.kind === 'inplay' || d.kind === 'foul') prog.hits++;
+        paint();
+        if (isDone(prog)) setTimeout(end, d.kind === 'inplay' ? 4600 : 1500);
+      },
+    });
+  }
+  function tutBat() {
+    practice('bat', (p) => `<p class="kicker">튜토리얼 4 / 5 · 타격 연습</p>
+      <p>공이 <b>스트라이크존</b>(흰 네모)에 들어오는 순간, 둥근 <b>스윙</b> 버튼을 누르세요. 키보드는 스페이스바예요.</p>
+      <p class="goal">공 맞히기 <b>${Math.min(p.hits, 2)} / 2</b></p>`, (p) => p.hits >= 2 || p.n >= 12, tutPitch);
+  }
+  function tutPitch() {
+    practice('pitch', (p) => `<p class="kicker">튜토리얼 5 / 5 · 투구 연습</p>
+      <p>① 왼쪽에서 <b>구종</b>을 고르고 ② 화면을 <b>드래그</b>해 던질 곳을 정한 뒤 ③ <b>던지기</b> 버튼을 누르세요. 존 구석을 노리면 타자가 치기 어려워요.</p>
+      <p class="goal">공 던지기 <b>${Math.min(p.n, 3)} / 3</b></p>`, (p) => p.n >= 3, tutDone);
+  }
+  function tutDone() {
+    st.tutorial.done = true; st.coins += TUT_COINS; st.league = League.create(1); Store.save(true);
+    Sfx.fanfare();
+    tutHTML(`<div class="panel center">
+      <p class="kicker">튜토리얼 완료</p><h2 class="welcome">준비 끝!</h2>
+      <p class="reward"><i class="coin"></i><b>${TUT_COINS}</b> 코인을 받았어요</p>
+      <p class="desc">이제 <b>리그 모드</b>에서 첫 경기를 시작해 보세요. 경기는 9회까지이고, 중간에 꺼도 이어서 할 수 있어요.<br>경기가 끝나면 코인을 받고, 코인으로 선수 능력치를 올릴 수 있어요.</p>
+      <button type="button" class="btn big" id="next">로비로</button></div>`);
+    $('#next').onclick = () => { Sfx.click(); lobby(); };
+  }
+
+  /* ---------- 로비 ---------- */
+  const gameLine = (g) => `${g.inn}회${g.half ? '말' : '초'} · ${teamById(g.teams[0]).city} ${g.R[0]} : ${g.R[1]} ${teamById(g.teams[1]).city}`;
+  function lobby() {
+    if (!st.league) st.league = League.create(1);
+    const next = st.game ? null : League.advance(st.league, st.team);
+    if (!st.game && !next) return seasonEnd();
+    show('scr-lobby'); topbar('#lobbyBar');
+    const t = myTeam(), me = League.standings(st.league).find((r) => r.team.id === st.team);
+    const opp = next ? teamById(next.h === st.team ? next.a : next.h) : null;
+    $('#lobby').innerHTML = `
+      <section class="hero" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
+        <div class="hero-txt"><p class="kicker">시즌 ${st.league.season} · 현재 ${me.rank}위</p><h2>${esc(t.full)}</h2>
+          <p class="rec"><b>${me.w}</b>승 <b>${me.l}</b>패 <b>${me.d}</b>무</p>
+          <button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button></div>
+        <canvas id="heroArt" width="560" height="270" aria-hidden="true"></canvas>
+      </section>
+      <div class="menu">
+        <button type="button" class="mcard primary" data-go="league"><b>리그 모드</b><span>${st.game ? '이어하기 · ' + esc(gameLine(st.game)) : `다음 경기 · ${next.h === st.team ? '홈' : '원정'} vs ${esc(opp.full)}`}</span></button>
+        <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 보기 · 코인으로 능력치 올리기</span></button>
+        <button type="button" class="mcard locked" data-act="shop" aria-disabled="true"><b>상점 <i class="lock" aria-hidden="true"></i></b><span>잠금 · 선수팩 판매 준비 중</span></button>
+      </div>`;
+    // 대표 선수 3명
+    const ids = Object.keys(st.owned).sort((a, b) => GRADES[cardById(b).g].rank - GRADES[cardById(a).g].rank).slice(0, 3);
+    const hx = $('#heroArt').getContext('2d');
+    [1, 0, 2].forEach((k, i) => {
+      if (!ids[k]) return;
+      const c = cardById(ids[k]), sc = k === 0 ? 2.45 : 2.0;
+      hx.save(); hx.translate(280 + (i - 1) * 165, 264); hx.scale(sc, sc);
+      Art.cardFigure(hx, c, t, 1.7); hx.restore();
+    });
+  }
+
+  /* ---------- 선수단 ---------- */
+  function roster(tab = 'mine') {
+    show('scr-roster'); topbar('#rosterBar', { back: true, title: '선수단' });
+    const own = Object.keys(st.owned).length;
+    $('#roster').innerHTML = `
+      <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${tab === 'mine'}" data-tab="mine">내 선수 ${own}명</button>
+        <button type="button" role="tab" aria-selected="${tab === 'all'}" data-tab="all">전체 카드 ${own} / ${ALL_CARDS.length}</button></div>
+      <p class="hint">${tab === 'mine' ? '카드를 누르면 코인으로 능력치를 올리거나 타순을 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 선수팩은 상점이 열리면 살 수 있어요.'}</p>
+      <div class="cards" id="grid"></div>`;
+    const grid = $('#grid');
+    if (tab === 'mine') {
+      st.lineup.forEach((id, i) => grid.appendChild(cardEl(id, { button: true, badge: `${i + 1}번` })));
+      grid.appendChild(cardEl(st.starter, { button: true, badge: '선발' }));
+    } else {
+      ALL_CARDS.forEach((c) => grid.appendChild(cardEl(c.id, st.owned[c.id] ? { button: true } : { cls: 'dim', badge: '미보유' })));
+    }
+    $$('[data-tab]', $('#roster')).forEach((b) => { b.onclick = () => { Sfx.click(); roster(b.dataset.tab); }; });
+    grid.onclick = (e) => { const c = e.target.closest('button.card'); if (c) { Sfx.click(); detail(c.dataset.id, tab); } };
+  }
+  function detail(id, tab) {
+    const base = cardById(id), names = base.kind === 'bat' ? BAT_STATS : PIT_STATS;
+    modal('', (box, close) => {
+      const paint = () => {
+        const p = Store.live(id), idx = st.lineup.indexOf(id);
+        box.innerHTML = `<div class="detail"><div class="detail-card"></div><div class="detail-side">
+          <h3>${esc(base.name)} <small>${GRADES[base.g].name}</small></h3>
+          <p class="have"><i class="coin"></i><b>${st.coins.toLocaleString('ko-KR')}</b> 코인 보유</p>
+          <ul class="ups">${names.map((n, i) => {
+            const cost = Store.upgradeCost(p.s[i]);
+            return `<li><span>${n}</span><b>${p.s[i]}</b>${p.s[i] >= 100 ? '<em>최대</em>' : `<button type="button" class="btn small" data-up="${i}" ${st.coins < cost ? 'disabled' : ''}>+1 <i class="coin"></i>${cost}</button>`}</li>`;
+          }).join('')}</ul>
+          ${idx >= 0 ? `<div class="order"><span>타순 <b>${idx + 1}번</b></span><button type="button" class="btn small ghost" data-ord="-1" ${idx === 0 ? 'disabled' : ''}>앞으로</button><button type="button" class="btn small ghost" data-ord="1" ${idx === 8 ? 'disabled' : ''}>뒤로</button></div>` : ''}
+          <button type="button" class="btn ghost" data-v="close">닫기</button></div></div>`;
+        $('.detail-card', box).appendChild(cardEl(id));
+      };
+      box.onclick = (e) => {
+        const up = e.target.closest('[data-up]'), ord = e.target.closest('[data-ord]');
+        if (up) { if (Store.upgrade(id, +up.dataset.up)) { Sfx.coin(); paint(); } else toast('코인이 부족해요'); }
+        if (ord) {
+          const i = st.lineup.indexOf(id), j = i + (+ord.dataset.ord);
+          if (j >= 0 && j < 9) { [st.lineup[i], st.lineup[j]] = [st.lineup[j], st.lineup[i]]; Store.save(true); Sfx.click(); paint(); }
+        }
+      };
+      paint();
+    }).then(() => { if (current === 'scr-roster') roster(tab); });
+  }
+
+  /* ---------- 리그 ---------- */
+  const pct3 = (r) => (r.w + r.l ? r.pct.toFixed(3) : '-');
+  const streak = (r) => (r.st ? r.sn + { W: '승', L: '패', D: '무' }[r.st] : '-');
+  function standingsHTML(rows) {
+    return `<div class="tblwrap"><table class="rank"><thead><tr><th>순위</th><th class="l">팀</th><th>경기</th><th>승</th><th>패</th><th>무</th><th>승률</th><th>게임차</th><th>연속</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="${r.team.id === st.team ? 'me' : ''}"><td>${r.rank}</td><td class="l"><span class="tm">${emblemSVG(r.team, 24)}${esc(r.team.full)}</span></td><td>${r.g}</td><td>${r.w}</td><td>${r.l}</td><td>${r.d}</td><td>${pct3(r)}</td><td>${r.rank === 1 || r.gb === 0 ? '-' : r.gb.toFixed(1)}</td><td>${streak(r)}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+  function league() {
+    const lg = st.league, next = st.game ? null : League.advance(lg, st.team);
+    if (!st.game && !next) return seasonEnd();
+    Store.save();
+    show('scr-league'); topbar('#leagueBar', { back: true, title: `리그 모드 · 시즌 ${lg.season}` });
+    const g = st.game, away = teamById(g ? g.teams[0] : next.a), home = teamById(g ? g.teams[1] : next.h);
+    const mine = [];
+    lg.rounds.forEach((rd) => rd.games.forEach((x) => { if (x.hs !== null && (x.h === st.team || x.a === st.team)) mine.push(x); }));
+    const recent = mine.slice(-5).reverse().map((x) => {
+      const home2 = x.h === st.team, my = home2 ? x.hs : x.as, op = home2 ? x.as : x.hs, r = my > op ? '승' : my < op ? '패' : '무';
+      return `<li><em class="r-${my > op ? 'w' : my < op ? 'l' : 'd'}">${r}</em><span>${home2 ? '홈' : '원정'} vs ${esc(teamById(home2 ? x.a : x.h).full)}</span><b>${my} : ${op}</b></li>`;
+    }).join('');
+    $('#league').innerHTML = `
+      <section class="nextgame">
+        <p class="kicker">${g ? '진행 중인 경기' : '다음 경기'} · 남은 경기 ${League.myGamesLeft(lg, st.team)}</p>
+        <div class="matchup"><div class="mt">${emblemSVG(away, 56)}<b>${esc(away.full)}</b><span>원정</span></div>
+          <div class="vsbig">${g ? `${g.R[0]} : ${g.R[1]}<small>${g.inn}회${g.half ? '말' : '초'}</small>` : 'VS'}</div>
+          <div class="mt">${emblemSVG(home, 56)}<b>${esc(home.full)}</b><span>홈</span></div></div>
+        <button type="button" class="btn big" id="play">${g ? '이어하기' : '경기 시작'}</button>
+      </section>
+      <section><h2 class="sec">순위</h2>${standingsHTML(League.standings(lg))}
+        <p class="hint">승률은 승 ÷ (승 + 패)로 계산하고, 9회까지 동점이면 무승부예요.</p></section>
+      ${recent ? `<section><h2 class="sec">최근 내 경기</h2><ul class="recent">${recent}</ul></section>` : ''}`;
+    $('#play').onclick = () => { Sfx.unlock(); Sfx.click(); playLeague(); };
+  }
+  function playLeague() {
+    if (!st.game) {
+      const m = League.advance(st.league, st.team);
+      if (!m) return seasonEnd();
+      st.game = Game.newState(m.a, m.h, st.team); Store.save(true);
+    }
+    show('scr-game'); $('#coach').hidden = true;
+    gameOpts = { state: st.game, onSave: () => Store.save(), onEnd: onGameEnd };
+    Game.start(gameOpts);
+  }
+  function onGameEnd(g) {
+    const my = g.me, op = 1 - my, diff = g.R[my] - g.R[op], kind = diff > 0 ? 'W' : diff < 0 ? 'L' : 'D';
+    const items = [[{ W: '승리 보상', L: '경기 참가 보상', D: '무승부 보상' }[kind], { W: 300, L: 100, D: 150 }[kind]],
+      [`득점 ${g.R[my]}점`, g.R[my] * 10], [`안타 ${g.stat.hits}개`, g.stat.hits * 8], [`홈런 ${g.stat.hr}개`, g.stat.hr * 40], [`삼진 ${g.stat.k}개`, g.stat.k * 10]];
+    const total = items.reduce((a, c) => a + c[1], 0);
+    st.coins += total; League.report(st.league, st.team, g.R[1], g.R[0]); st.game = null; gameOpts = null; Store.save(true);
+    show('scr-result');
+    if (kind === 'W') Sfx.fanfare(); else Sfx.coin();
+    const tA = teamById(g.teams[0]), tH = teamById(g.teams[1]);
+    const row = (sd, t) => `<tr><td class="l">${esc(t.city)}</td>${Array.from({ length: 9 }, (_, i) => `<td>${g.line[sd][i] == null ? (sd === 1 && i === 8 ? 'X' : '') : g.line[sd][i]}</td>`).join('')}<td class="tot">${g.R[sd]}</td><td class="tot">${g.H[sd]}</td><td class="tot">${g.E[sd]}</td><td class="tot">${g.B[sd]}</td></tr>`;
+    $('#result').innerHTML = `
+      <div class="panel center res-${kind}">
+        <p class="kicker">경기 종료</p>
+        <h2 class="welcome">${{ W: '승리!', L: '패배', D: '무승부' }[kind]}</h2>
+        <div class="matchup"><div class="mt">${emblemSVG(tA, 52)}<b>${esc(tA.full)}</b></div><div class="vsbig">${g.R[0]} : ${g.R[1]}</div><div class="mt">${emblemSVG(tH, 52)}<b>${esc(tH.full)}</b></div></div>
+        <div class="tblwrap"><table class="linescore"><thead><tr><th class="l">팀</th>${Array.from({ length: 9 }, (_, i) => `<th>${i + 1}</th>`).join('')}<th class="tot">R</th><th class="tot">H</th><th class="tot">E</th><th class="tot">B</th></tr></thead><tbody>${row(0, tA)}${row(1, tH)}</tbody></table></div>
+        <ul class="earn">${items.filter((x) => x[1] > 0).map((x) => `<li><span>${x[0]}</span><b>+${x[1]}</b></li>`).join('')}<li class="sum"><span>받은 코인</span><b><i class="coin"></i>${total}</b></li></ul>
+        <button type="button" class="btn big" id="next">확인</button></div>`;
+    $('#next').onclick = () => { Sfx.click(); league(); };
+  }
+  async function seasonEnd() {
+    const rows = League.standings(st.league), me = rows.find((r) => r.team.id === st.team), reward = SEASON_REWARD[me.rank - 1], season = st.league.season;
+    st.coins += reward; st.league = League.create(season + 1); Store.save(true);
+    show('scr-league'); topbar('#leagueBar', { back: true, title: `시즌 ${season} 종료` }); $('#league').innerHTML = '';
+    if (me.rank === 1) Sfx.fanfare();
+    await modal(`<p class="kicker">시즌 ${season} 최종 순위</p><h3 class="bigrank">${me.rank === 1 ? '우승!' : me.rank + '위'}</h3>
+      <p>${esc(myTeam().full)} · ${me.w}승 ${me.l}패 ${me.d}무</p>${standingsHTML(rows)}
+      <p class="reward"><i class="coin"></i><b>${reward}</b> 코인 시즌 보상</p>
+      <div class="modal-actions"><button type="button" class="btn" data-v="ok">시즌 ${season + 1} 시작</button></div>`);
+    league();
+  }
+
+  /* ---------- 경기 중 메뉴 ---------- */
+  async function gameMenu() {
+    if (current !== 'scr-game' || !gameOpts || !$('#modal').hidden) return;
+    Game.stop();
+    for (;;) {
+      const v = await modal(`<h3>경기 메뉴</h3><p>경기는 공 하나마다 자동으로 저장돼요. 지금 나가도 이어서 할 수 있어요.</p>
+        <div class="modal-actions col"><button type="button" class="btn" data-v="go">계속하기</button>
+        <button type="button" class="btn ghost" data-v="sound">${st.sound ? '소리 끄기' : '소리 켜기'}</button>
+        <button type="button" class="btn ghost" data-v="exit">로비로 나가기</button></div>`);
+      if (v === 'sound') { toggleSound(); continue; }
+      if (v === 'exit') { Store.save(true); gameOpts = null; return lobby(); }
+      return Game.start(gameOpts);
+    }
+  }
+  function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
+  // 로비에서 우리 팀 응원가 미리 듣기
+  let songTimer = 0;
+  function songBtn(playing) { clearTimeout(songTimer); const b = $('.song-btn'); if (b) { b.textContent = playing ? '■ 응원가 멈추기' : '♪ 응원가 듣기'; b.classList.toggle('on', !!playing); } }
+  function toggleSong() {
+    if (Sfx.songOn) { Sfx.songStop(0.3); return songBtn(false); }
+    if (!st.sound) return toast('소리가 꺼져 있어요. 오른쪽 위 버튼으로 켜 주세요');
+    Sfx.unlock();
+    const info = Sfx.song(st.team, { vol: 0.9 });
+    if (!info) return;
+    songBtn(true); toast(`♪ ${info.lyric}`);
+    songTimer = setTimeout(() => songBtn(false), info.secs * 1000);
+  }
+
+  /* ---------- 연결 ---------- */
+  function wire() {
+    $('#btnStart').onclick = () => { Sfx.unlock(); Sfx.click(); enter(); };
+    $('#gMenu').onclick = gameMenu;
+    document.addEventListener('click', async (e) => {
+      const go = e.target.closest('[data-go]'), act = e.target.closest('[data-act]');
+      if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, roster: () => roster('mine') })[go.dataset.go](); }
+      if (act && act.dataset.act === 'shop') toast('상점은 아직 잠겨 있어요');
+      if (act && act.dataset.act === 'song') toggleSong();
+      if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
+      if (e.target.id === 'btnReset') {
+        const v = await modal(`<h3>처음부터 다시 할까요?</h3><p>지금까지 모은 선수 카드, 코인, 리그 기록이 모두 지워져요. 되돌릴 수 없어요.</p>
+          <div class="modal-actions"><button type="button" class="btn ghost" data-v="no">아니요</button><button type="button" class="btn danger" data-v="yes">모두 지우고 다시 시작</button></div>`);
+        if (v === 'yes') { Store.reset(); st = Store.state; titleNote(); toast('새 게임으로 준비했어요'); }
+      }
+    });
+    document.addEventListener('visibilitychange', () => { Sfx.pause(document.hidden); if (document.hidden) songBtn(false); if (document.hidden && Game.active) gameMenu(); });
+    let rz = 0;
+    window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (current !== 'scr-game') drawBg(); }, 120); });
+  }
+  function boot(hot) {
+    st = Store.load(); Sfx.set(st.sound);
+    wire(); drawTitleArt(); drawBg(); titleNote();
+    Store.initCloud(() => !Game.active, () => {
+      st = Store.state; Sfx.set(st.sound); titleNote();
+      if (current !== 'scr-title') enter();
+      toast('저장해 둔 게임을 불러왔어요');
+    });
+    try { if (window.claude && window.claude.hot) window.claude.hot.snapshot(() => ({ screen: current })); } catch (e) { /* 무시 */ }
+    // Claude 밖에서(인터넷 주소나 홈 화면 앱으로) 열었을 때: 게임 파일을 기기에 저장해 두어 인터넷 없이도 실행되게 한다
+    try { if ('serviceWorker' in navigator && window.isSecureContext && window.self === window.top && !window.claude) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* 무시 */ }
+    // 새 버전으로 바뀌며 다시 열렸을 때: 하던 화면으로
+    if (hot && hot.screen && hot.screen !== 'scr-title' && st.team) {
+      if (hot.screen === 'scr-game' && st.game && st.tutorial.done) playLeague(); else enter();
+    }
+  }
+  return { boot, show };
+})();
+
+if (window.claude && window.claude.hot && window.claude.hot.ready) window.claude.hot.ready((d) => UI.boot(d || {}));
+else UI.boot((window.claude && window.claude.hot && window.claude.hot.data) || {});
