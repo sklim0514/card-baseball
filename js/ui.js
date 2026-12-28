@@ -488,7 +488,17 @@ const UI = (() => {
     });
     try { if (window.claude && window.claude.hot) window.claude.hot.snapshot(() => ({ screen: current })); } catch (e) { /* 무시 */ }
     // Claude 밖에서(인터넷 주소나 홈 화면 앱으로) 열었을 때: 게임 파일을 기기에 저장해 두어 인터넷 없이도 실행되게 한다
-    try { if ('serviceWorker' in navigator && window.isSecureContext && window.self === window.top && !window.claude) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* 무시 */ }
+    try {
+      if ('serviceWorker' in navigator && window.isSecureContext && window.self === window.top && !window.claude) {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+        // 처음 연 날에는 저장 기능이 켜지기 전에 글꼴을 이미 받아 버리므로, 받은 글꼴 주소를 알려 주어 따로 저장하게 한다
+        const keepFonts = () => navigator.serviceWorker.ready.then((reg) => {
+          const urls = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(u));
+          if (reg.active && urls.length) reg.active.postMessage({ type: 'keep', urls });
+        }).catch(() => {});
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setTimeout(keepFonts, 1500)); else setTimeout(keepFonts, 4000);
+      }
+    } catch (e) { /* 무시 */ }
     // 새 버전으로 바뀌며 다시 열렸을 때: 하던 화면으로
     if (hot && hot.screen && hot.screen !== 'scr-title' && st.team) {
       if (hot.screen === 'scr-game' && st.game && st.tutorial.done) playLeague(); else enter();
