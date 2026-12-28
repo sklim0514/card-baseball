@@ -2,32 +2,209 @@
 'use strict';
 
 const SAVE_KEY = 'card-baseball-league.save.v1';
+const SYNC_KEY = 'card-baseball-league.sync.v1';          // 이 기기의 사본이 누구 것이고, 서버의 어느 판에서 이어진 것인지
+const OLD_KEY = 'card-baseball-league.save.before-login'; // 로그인이 생기기 전 이 기기에만 있던 게임 (지우지 않고 남겨 둔 것)
 
 const Store = (() => {
   const fresh = () => ({
-    v: 1, updatedAt: 0, tutorial: { done: false }, team: null, coins: 0,
+    v: 1, updatedAt: 0, nick: '', tutorial: { done: false }, team: null, coins: 0,
     owned: {},        // { 카드id: { up: [0,0,0] } }
     lineup: [],       // 타순 (타자 카드 id 9개)
     starter: null,    // 선발 투수 카드 id
     league: null, game: null, sound: true,
   });
   let state = fresh();
+  // 로그인 방식(서버 저장)을 쓰는지. 설정이 비어 있거나 Claude 안이면 예전처럼 이 기기에 저장한다
+  const online = () => typeof Cloud !== 'undefined' && Cloud.enabled();
+  const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
 
   function load() {
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (raw) { const s = JSON.parse(raw); if (s && s.v === 1) state = Object.assign(fresh(), s); }
-    } catch (e) { /* 저장소를 못 쓰는 환경이면 새로 시작 */ }
+    const s = read(SAVE_KEY);
+    if (online()) {
+      // 이 기기의 사본은 로그인한 사람의 것일 때만 쓴다
+      const u = Cloud.user(), m = read(SYNC_KEY);
+      if (u && m && m.uid === u.uid && s && s.v === 1) { state = Object.assign(fresh(), s); meta = m; }
+      else { state = fresh(); meta = null; }
+    } else if (s && s.v === 1) state = Object.assign(fresh(), s);
     return state;
   }
   function save(now) {
     state.updatedAt = Date.now();
+    if (online()) {
+      if (!meta) return;                       // 로그인 전에는 저장할 곳이 없다
+      meta.dirty = true; keepLocal(); queuePush(now);
+      return;
+    }
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* 무시 */ }
     queueCloud(now);
   }
-  function reset() { state = fresh(); save(true); return state; }
+  function reset() { const nick = state.nick; state = fresh(); state.nick = nick; save(true); return state; }
+  function setNick(nick) { state.nick = nick; save(true); }
 
-  /* ----- 계정 저장 (다른 기기·브라우저에서도 이어하기) ----- */
+  /* ----- 로그인 계정의 서버 저장 -----
+     서버에 있는 저장이 기준이다. 이 기기에는 사본을 두어, 인터넷이 잠깐 끊겨도 경기가 이어지고
+     아직 못 올린 내용을 다시 올릴 수 있게 한다. 로그아웃하면 사본도 지운다. */
+  const GAP = 30000;                           // 경기 중 저장은 30초에 한 번만 서버로 (무료 한도 아끼기)
+  let meta = null;                             // { uid, rev: 바탕이 된 서버 판, dirty: 아직 못 올린 내용이 있는지, sent: 마지막으로 보낸 시각표 }
+  let pulled = false, fault = '', busy = false, lastSync = 0, lastPush = 0, holdUntil = 0, pushTimer = 0, dueAt = 0;
+  let chain = Promise.resolve();
+  const run = (job) => { const p = chain.then(job); chain = p.then(() => {}, () => {}); return p; };  // 서버 일은 한 번에 하나씩
+  const fail = (code) => Object.assign(new Error(code), { code });
+  function keepLocal() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); if (meta) localStorage.setItem(SYNC_KEY, JSON.stringify(meta)); } catch (e) { /* 무시 */ }
+  }
+  // 로그인이 생기기 전에 이 기기에만 저장해 둔 게임
+  function legacy() {
+    try { if (localStorage.getItem(SYNC_KEY)) return null; } catch (e) { return null; }
+    const s = read(SAVE_KEY);
+    return s && s.v === 1 && s.team ? s : null;
+  }
+  // 계정의 게임에 밀려 따로 둔, 로그인 전 이 기기의 게임
+  function aside() { const s = read(OLD_KEY); return s && s.v === 1 && s.team ? s : null; }
+  // 둘 중 하나를 고른다: yes면 그 게임을 계정의 게임으로 삼고(서버에도 올라간다), 아니면 버린다
+  function settleAside(yes) {
+    const s = aside();
+    try { localStorage.removeItem(OLD_KEY); } catch (e) { /* 무시 */ }
+    if (!yes || !s || !meta) return false;
+    const nick = state.nick;
+    state = Object.assign(fresh(), s); state.nick = nick; save(true);
+    return true;
+  }
+  // 서버에 내 저장이 없을 때: 이 기기에 있는 것(없으면 새 게임)으로 시작해 서버에 올린다
+  function startHere(u, rev, nick) {
+    let kind = 'device';
+    if (!(meta && meta.uid === u.uid)) { const old = legacy(); state = Object.assign(fresh(), old || {}); kind = old ? 'moved' : 'new'; }
+    if (nick) state.nick = nick;
+    state.updatedAt = Date.now();
+    meta = { uid: u.uid, rev: rev || null, dirty: true, sent: 0 };
+    pulled = true; keepLocal(); queuePush(true);
+    return kind;
+  }
+  // 서버 저장과 이 기기의 사본을 맞춘다 → 'same' 그대로 | 'server' 서버 것으로 바꿈 | 'device'·'moved'·'new' 이 기기 것으로 시작
+  async function sync(o = {}) {
+    const u = Cloud.user();
+    if (!u) throw fail('session');
+    const remote = await Cloud.load();
+    const still = Cloud.user();
+    if (!still || still.uid !== u.uid) throw fail('session');
+    pulled = true; fault = ''; lastSync = Date.now();
+    const mine = !!(meta && meta.uid === u.uid);
+    if (mine && meta.rev === remote.rev) {                     // 서버는 내가 마지막으로 본 그대로다
+      if (o.conflict) { fault = 'rejected'; return 'stuck'; }
+      if (meta.dirty) queuePush(true);
+      return 'same';
+    }
+    if (mine && remote.save && meta.sent && remote.save.updatedAt === meta.sent) {
+      // 답을 못 받았을 뿐, 내가 보낸 것이 이미 서버에 올라가 있었다
+      meta.rev = remote.rev; meta.dirty = state.updatedAt !== meta.sent; keepLocal();
+      if (meta.dirty) queuePush(true);
+      return 'same';
+    }
+    if (remote.save) {                                         // 서버에 처음 보는 저장이 있다 → 서버가 기준
+      const old = legacy();
+      if (old && !mine && !remote.save.team) {
+        // 다만 계정에는 아직 팀도 안 고른 빈 게임뿐이고, 이 기기에는 로그인 전에 하던 게임이 있으면 그 게임을 계정으로 옮긴다
+        state = Object.assign(fresh(), old); state.nick = remote.save.nick || o.nick || ''; state.updatedAt = Date.now();
+        meta = { uid: u.uid, rev: remote.rev, dirty: true, sent: 0 };
+        keepLocal(); queuePush(true);
+        return 'moved';
+      }
+      if (old) { try { localStorage.setItem(OLD_KEY, JSON.stringify(old)); } catch (e) { /* 무시 */ } }
+      state = Object.assign(fresh(), remote.save);
+      meta = { uid: u.uid, rev: remote.rev, dirty: false, sent: 0 };
+      keepLocal();
+      return 'server';
+    }
+    return startHere(u, remote.rev, o.nick);
+  }
+  function queuePush(now) {
+    if (!meta || !meta.dirty || !Cloud.user()) return;
+    if (!pulled) return refresh();             // 서버 것을 한 번도 못 봤으면 그것부터 (빈 게임으로 덮어쓰지 않게)
+    const t = Date.now(), due = Math.max(holdUntil, t + (now ? 1500 : Math.max(1500, GAP - (t - lastPush))));
+    if (pushTimer && dueAt <= due) return;
+    clearTimeout(pushTimer); dueAt = due;
+    pushTimer = setTimeout(() => { pushTimer = 0; run(() => push()).catch(() => {}); }, Math.max(0, due - t));
+  }
+  async function push(o = {}) {
+    const u = Cloud.user();
+    if (!meta || !meta.dirty || !pulled || !u || meta.uid !== u.uid) return false;
+    const m = meta, sent = state.updatedAt;
+    m.sent = sent; keepLocal();
+    try {
+      const rev = await Cloud.store(state, m.rev, o);
+      lastPush = Date.now(); fault = '';
+      if (meta === m) { m.rev = rev; m.dirty = state.updatedAt !== sent; keepLocal(); if (m.dirty) queuePush(false); }
+      return true;
+    } catch (e) {
+      lastPush = Date.now();
+      if (e.code === 'conflict') {
+        // 그 사이 다른 기기가 저장했다 → 덮어쓰지 않고 서버 것을 확인한다
+        try { if ((await sync({ conflict: true })) === 'server' && api.onServer) api.onServer(); }
+        catch (e2) { fault = e2.code || 'server'; }
+        return false;
+      }
+      fault = e.code || 'server';
+      if (fault === 'busy') holdUntil = Date.now() + 600000;
+      if (fault === 'network' || fault === 'server') setTimeout(() => queuePush(true), 20000);
+      return false;
+    }
+  }
+  // 앱을 열 때, 화면으로 돌아올 때, 인터넷이 돌아왔을 때: 다른 기기에서 더 진행했는지 서버에 물어본다
+  function refresh(force) {
+    if (!online() || !Cloud.user() || busy) return;
+    if (!force && Date.now() - lastSync < 20000) return;
+    busy = true; lastSync = Date.now();
+    run(() => sync())
+      .then((r) => { if (r === 'server' && api.onServer) api.onServer(); }, (e) => { if (e && e.code !== 'session') fault = e.code || 'server'; })
+      .then(() => { busy = false; });
+  }
+  // 화면이 가려질 때: 아직 못 올린 것을 바로 올린다
+  function pushNow() {
+    if (!online() || !meta || !meta.dirty || !pulled || !Cloud.user()) return;
+    clearTimeout(pushTimer); pushTimer = 0;
+    run(() => push({ keepalive: true })).catch(() => {});
+  }
+  // 로그인한 뒤 서버의 저장을 가져온다. 못 가져오면 이 기기에 내 사본이 있을 때만 그것으로 이어 간다
+  async function attach() {
+    try { return await run(() => sync()); }
+    catch (e) {
+      const u = Cloud.user();
+      if (u && meta && meta.uid === u.uid) { fault = e.code || 'server'; return 'offline'; }
+      throw e;
+    }
+  }
+  async function signIn(id, pw) {
+    await Cloud.signIn(id, pw);
+    pulled = false; fault = ''; load();
+    try { return await attach(); } catch (e) { Cloud.signOut(); state = fresh(); meta = null; throw e; }
+  }
+  async function signUp(id, pw, nick) {
+    const u = await Cloud.signUp(id, pw);
+    fault = '';
+    return startHere(u, null, nick);           // 새 계정이라 서버에 저장이 없다
+  }
+  // 로그아웃: 못 올린 내용이 남아 있으면 false (force면 버리고 나간다). 이 기기의 사본은 지운다
+  async function signOut(force) {
+    if (!force && meta && meta.dirty) {
+      try { await run(async () => { if (!pulled) await sync(); await push(); }); } catch (e) { /* 아래에서 확인 */ }
+      if (meta && meta.dirty) return false;
+    }
+    clearTimeout(pushTimer); pushTimer = 0;
+    Cloud.signOut();
+    try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SYNC_KEY); } catch (e) { /* 무시 */ }
+    state = fresh(); meta = null; pulled = false; fault = '';
+    return true;
+  }
+  // 계정 창에 보여 줄 저장 상태
+  function status() {
+    if (!meta) return 'none';
+    if (!meta.dirty) return 'saved';
+    if (fault === 'denied' || fault === 'rejected' || fault === 'not-ready' || fault === 'busy') return 'error';
+    return fault || !pulled ? 'waiting' : 'pending';
+  }
+  if (typeof Cloud !== 'undefined') Cloud.onSessionEnd = () => { if (api.onSignedOut) api.onSignedOut(); };
+
+  /* ----- Claude 안에서 열었을 때의 계정 저장 ----- */
   let ref = null, cloudOK = false, writing = false, dirty = false, lastWrite = 0, timer = 0;
   async function initCloud(shouldAdopt, onAdopted) {
     try {
@@ -94,7 +271,15 @@ const Store = (() => {
     state.starter = ids.find((id) => cardById(id).kind === 'pit');
   }
 
-  return { get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack };
+  const api = {
+    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack,
+    online, user: () => (online() ? Cloud.user() : null), ready: () => !online() || !!meta,
+    signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick,
+    aside: () => (online() && meta ? aside() : null), settleAside,
+    onServer: null,     // 서버 것으로 바뀌었을 때 화면이 다시 그리도록
+    onSignedOut: null,  // 로그인이 풀렸을 때
+  };
+  return api;
 })();
 
 /* ---------- 리그 ---------- */

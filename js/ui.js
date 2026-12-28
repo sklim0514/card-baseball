@@ -5,12 +5,13 @@ const UI = (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   let st = Store.state, current = 'scr-title', toastTimer = 0, gameOpts = null;
+  let flow = 0, modalClose = null;   // flow: 화면이 바뀔 때마다 오르는 번호 (늦게 끝난 일이 지난 화면을 건드리지 않게)
   const myTeam = () => teamById(st.team);
   const TUT_COINS = 500, SEASON_REWARD = [1500, 900, 600, 400, 300];
 
   /* ---------- 공통 ---------- */
   function show(id) {
-    current = id;
+    current = id; flow++;
     $$('.screen').forEach((s) => s.classList.toggle('on', s.id === id));
     $('#bg').style.display = id === 'scr-game' ? 'none' : '';
     Sfx.songStop(0.3); clearTimeout(songTimer);
@@ -21,16 +22,17 @@ const UI = (() => {
     const t = $('#toast'); t.textContent = msg; t.hidden = false; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
   }
-  // 간단한 대화상자. [data-v] 버튼을 누르면 그 값으로 닫힌다
-  function modal(html, wire) {
+  // 간단한 대화상자. [data-v] 버튼을 누르면 그 값으로 닫힌다. o.sticky면 바깥을 눌러도 닫히지 않는다
+  function modal(html, wire, o = {}) {
     const m = $('#modal');
     m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true">${html}</div>`;
     m.hidden = false;
     return new Promise((res) => {
-      const close = (v) => { m.hidden = true; m.innerHTML = ''; m.onclick = null; res(v); };
+      const close = (v) => { if (modalClose !== close) return; modalClose = null; m.hidden = true; m.innerHTML = ''; m.onclick = null; res(v); };
+      modalClose = close;
       m.onclick = (e) => {
-        if (e.target === m) return close(null);
-        const b = e.target.closest('[data-v]'); if (b) close(b.dataset.v);
+        if (e.target === m) { if (!o.sticky) close(null); return; }
+        const b = e.target.closest('[data-v]'); if (b && !b.disabled) close(b.dataset.v);
       };
       if (wire) wire($('.modal-box', m), close);
       const first = $('button', m); if (first) first.focus();
@@ -82,16 +84,25 @@ const UI = (() => {
   }
   function topbar(sel, o = {}) {
     const t = myTeam();
+    const team = Store.user()
+      ? `<button type="button" class="tb-team tb-acct" data-act="account" aria-label="계정 · ${esc(who())}">${emblemSVG(t, 34)}<span><b>${esc(t.full)}</b><small>${esc(who())} 감독 ▸</small></span></button>`
+      : `<div class="tb-team">${emblemSVG(t, 34)}<b>${esc(t.full)}</b></div>`;
     $(sel).innerHTML = `
-      ${o.back ? '<button type="button" class="tb-back" data-go="lobby">◀ 로비</button>' : `<div class="tb-team">${emblemSVG(t, 34)}<b>${esc(t.full)}</b></div>`}
+      ${o.back ? '<button type="button" class="tb-back" data-go="lobby">◀ 로비</button>' : team}
       <h1 class="tb-title">${esc(o.title || '')}</h1>
       <div class="tb-right"><span class="coins"><i class="coin"></i><b>${st.coins.toLocaleString('ko-KR')}</b></span>
       <button type="button" class="tb-btn" data-act="sound">${st.sound ? '소리 켬' : '소리 끔'}</button><claude-share></claude-share></div>`;
   }
 
   /* ---------- 시작 ---------- */
+  const who = () => st.nick || (Store.user() || {}).id || '';
   function titleNote() {
     const n = $('#titleNote');
+    if (Store.online()) {
+      if (!Store.user()) { n.textContent = '로그인하면 어느 기기에서나 이어서 할 수 있어요'; return; }
+      n.innerHTML = `${esc(who())} 감독님, ${st.team && st.tutorial.done ? '이어서 할 수 있어요' : '환영해요'}. <button type="button" class="link" data-act="account">계정</button>`;
+      return;
+    }
     if (st.team && st.tutorial.done) n.innerHTML = `${esc(myTeam().full)} 감독님, 이어서 할 수 있어요. <button type="button" class="link" id="btnReset">처음부터 다시 하기</button>`;
     else n.textContent = '처음이라면 튜토리얼부터 차근차근 알려 드려요';
   }
@@ -240,9 +251,9 @@ const UI = (() => {
   function practice(mode, text, isDone, next) {
     show('scr-game');
     const coach = $('#coach'); coach.hidden = false;
-    let ended = false; const prog = { n: 0, hits: 0 };
+    let ended = false; const prog = { n: 0, hits: 0 }, my = flow;
     const paint = () => { coach.innerHTML = `${text(prog)}<button type="button" class="btn small ghost" id="skip">건너뛰기</button>`; };
-    const end = () => { if (ended) return; ended = true; Game.stop(); coach.hidden = true; next(); };
+    const end = () => { if (ended || my !== flow) return; ended = true; Game.stop(); coach.hidden = true; next(); };
     coach.onclick = (e) => { if (e.target.id === 'skip') { Sfx.click(); end(); } };
     paint();
     Game.start({
@@ -423,11 +434,12 @@ const UI = (() => {
     st.coins += reward; st.league = League.create(season + 1); Store.save(true);
     show('scr-league'); topbar('#leagueBar', { back: true, title: `시즌 ${season} 종료` }); $('#league').innerHTML = '';
     if (me.rank === 1) Sfx.fanfare();
+    const my = flow;
     await modal(`<p class="kicker">시즌 ${season} 최종 순위</p><h3 class="bigrank">${me.rank === 1 ? '우승!' : me.rank + '위'}</h3>
       <p>${esc(myTeam().full)} · ${me.w}승 ${me.l}패 ${me.d}무</p>${standingsHTML(rows)}
       <p class="reward"><i class="coin"></i><b>${reward}</b> 코인 시즌 보상</p>
       <div class="modal-actions"><button type="button" class="btn" data-v="ok">시즌 ${season + 1} 시작</button></div>`);
-    league();
+    if (my === flow) league();
   }
 
   /* ---------- 경기 중 메뉴 ---------- */
@@ -440,6 +452,7 @@ const UI = (() => {
         <button type="button" class="btn ghost" data-v="sound">${st.sound ? '소리 끄기' : '소리 켜기'}</button>
         <button type="button" class="btn ghost" data-v="exit">로비로 나가기</button></div>`);
       if (v === 'sound') { toggleSound(); continue; }
+      if (!gameOpts || current !== 'scr-game') return;   // 그 사이 서버 저장을 불러와 경기를 떠났다
       if (v === 'exit') { Store.save(true); gameOpts = null; return lobby(); }
       return Game.start(gameOpts);
     }
@@ -458,9 +471,174 @@ const UI = (() => {
     songTimer = setTimeout(() => songBtn(false), info.secs * 1000);
   }
 
+  /* ---------- 로그인·계정 ---------- */
+  const AUTH_MSG = {
+    'bad-id': '아이디는 영문 소문자와 숫자 4~16자로 정해 주세요',
+    'id-taken': '이미 있는 아이디예요. 다른 아이디로 정해 주세요',
+    'bad-login': '아이디 또는 비밀번호가 맞지 않아요',
+    'weak-password': '비밀번호는 6자 이상으로 정해 주세요',
+    'too-many': '시도가 너무 많았어요. 잠시 후에 다시 해 주세요',
+    network: '인터넷 연결을 확인하고 다시 해 주세요',
+    'not-ready': '로그인 서버 설정이 아직 끝나지 않았어요',
+    disabled: '사용이 중지된 계정이에요',
+    denied: '서버가 저장을 열어 주지 않았어요. 잠시 후에 다시 해 주세요',
+    busy: '오늘 서버 사용량이 다 찼어요. 내일 다시 해 주세요',
+    session: '다시 로그인해 주세요',
+  };
+  const authMsg = (e) => AUTH_MSG[e && e.code] || '잠시 문제가 생겼어요. 다시 해 주세요';
+  const NICK_MSG = '닉네임은 2~10자로 정해 주세요';
+  const cleanNick = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const nickOK = (n) => { const len = Array.from(n).length; return len >= 2 && len <= 10; };
+  const SYNC_TXT = { saved: '서버에 저장됨', pending: '곧 서버에 저장돼요', waiting: '인터넷 연결을 기다리는 중이에요', error: '서버 저장에 문제가 있어요', none: '-' };
+
+  // 로그인·회원가입 창 → 로그인했으면 어떻게 이어졌는지('server' 등), 닫았으면 빈 값
+  function authModal() {
+    return modal(`
+      <form class="auth" novalidate>
+        <div class="auth-tabs" role="tablist">
+          <button type="button" role="tab" data-tab="in" aria-selected="true">로그인</button>
+          <button type="button" role="tab" data-tab="up" aria-selected="false">회원가입</button></div>
+        <label class="fld"><span>아이디</span><input name="aid" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="16" placeholder="영문 소문자·숫자 4~16자"></label>
+        <label class="fld"><span>비밀번호</span><input name="apw" type="password" autocomplete="current-password" maxlength="64" placeholder="6자 이상"></label>
+        <label class="fld" data-up hidden><span>비밀번호 확인</span><input name="apw2" type="password" autocomplete="new-password" maxlength="64" placeholder="한 번 더"></label>
+        <label class="fld" data-up hidden><span>닉네임</span><input name="anick" type="text" autocomplete="nickname" maxlength="10" placeholder="2~10자 · 나중에 바꿀 수 있어요"></label>
+        <p class="auth-hint" data-in>한 번 로그인하면 로그아웃할 때까지 이 기기에서 자동으로 로그인돼요.</p>
+        <p class="auth-hint" data-up hidden>비밀번호를 잊으면 되찾을 수 없어요. 꼭 기억해 두세요.</p>
+        <p class="auth-msg bad" role="alert" hidden></p>
+        <div class="modal-actions"><button type="button" class="btn ghost" data-v="">닫기</button><button type="submit" class="btn">로그인</button></div>
+      </form>`, (box, close) => {
+      const f = $('form', box), el = f.elements, msg = $('.auth-msg', box), go = $('[type=submit]', box), shut = $('[data-v]', box);
+      let mode = 'in', busy = false;
+      const say = (t) => { msg.textContent = t || ''; msg.hidden = !t; };
+      const label = () => (mode === 'up' ? '가입하고 시작' : '로그인');
+      const setMode = (m) => {
+        mode = m; say('');
+        $$('[role=tab]', box).forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === m));
+        $$('[data-up]', box).forEach((x) => { x.hidden = m !== 'up'; });
+        $$('[data-in]', box).forEach((x) => { x.hidden = m !== 'in'; });
+        el.apw.autocomplete = m === 'up' ? 'new-password' : 'current-password';
+        go.textContent = label();
+      };
+      $$('[role=tab]', box).forEach((b) => { b.onclick = () => { if (!busy) { Sfx.click(); setMode(b.dataset.tab); } }; });
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const id = Cloud.normId(el.aid.value), pw = el.apw.value, nick = cleanNick(el.anick.value);
+        if (!Cloud.validId(id)) return say(AUTH_MSG['bad-id']);
+        if (pw.length < 6) return say(AUTH_MSG['weak-password']);
+        if (mode === 'up' && pw !== el.apw2.value) return say('비밀번호 확인이 서로 달라요');
+        if (mode === 'up' && !nickOK(nick)) return say(NICK_MSG);
+        busy = true; go.disabled = shut.disabled = true; go.textContent = '확인하는 중…'; say('');
+        try { close(mode === 'up' ? await Store.signUp(id, pw, nick) : await Store.signIn(id, pw)); }
+        catch (ex) { busy = false; go.disabled = shut.disabled = false; go.textContent = label(); say(authMsg(ex)); }
+      };
+    }, { sticky: true });
+  }
+  async function login() {
+    const r = await authModal();
+    if (!r) return false;
+    st = Store.state; Sfx.set(st.sound); titleNote();
+    toast(r === 'moved' ? '이 기기에서 하던 게임을 계정으로 옮겼어요' : r === 'server' ? '저장된 게임을 불러왔어요' : `${who()} 감독님, 환영해요`);
+    return true;
+  }
+  // 로그인 전에 이 기기에서 하던 게임이 따로 남아 있으면, 계정의 게임과 둘 중 하나를 고르게 한다
+  async function pickGame() {
+    const old = Store.aside();
+    if (!old) return;
+    const line = (g) => `${esc((teamById(g.team) || {}).full || '저장된 게임')} · 코인 ${Number(g.coins || 0).toLocaleString('ko-KR')}${g.league ? ` · 시즌 ${esc(g.league.season)}` : ''}`;
+    const v = await modal(`<h3>어느 게임으로 이어 할까요?</h3>
+      <p>이 기기에 로그인 전에 하던 게임이 있어요. 계정에는 하나만 남길 수 있고, 고르지 않은 쪽은 지워져요.</p>
+      <dl class="acct"><dt>계정</dt><dd>${st.team ? line(st) : '아직 시작하지 않은 새 게임'}</dd><dt>이 기기</dt><dd>${line(old)}</dd></dl>
+      <div class="modal-actions col"><button type="button" class="btn ghost" data-v="account">계정의 게임으로</button>
+        <button type="button" class="btn ghost" data-v="device">이 기기의 게임으로</button></div>`, null, { sticky: true });
+    if (!v) return;   // 고르지 않고 닫혔으면 다음에 다시 묻는다
+    if (Store.settleAside(v === 'device')) { st = Store.state; Sfx.set(st.sound); titleNote(); toast('이 기기의 게임을 계정으로 옮겼어요'); }
+  }
+  // 닉네임이 아직 없을 때 (정해야 넘어간다)
+  function nickModal() {
+    return modal(`<form class="auth" novalidate><h3>닉네임을 정해 주세요</h3><p>게임에서 불릴 이름이에요. 나중에 계정 창에서 바꿀 수 있어요.</p>
+      <label class="fld"><span>닉네임</span><input name="anick" type="text" autocomplete="nickname" maxlength="10" placeholder="2~10자"></label>
+      <p class="auth-msg bad" role="alert" hidden></p>
+      <div class="modal-actions"><button type="submit" class="btn">정하기</button></div></form>`, (box, close) => {
+      const f = $('form', box), msg = $('.auth-msg', box);
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const n = cleanNick(f.elements.anick.value);
+        if (!nickOK(n)) { msg.textContent = NICK_MSG; msg.hidden = false; return; }
+        Store.setNick(n); close(n);
+      };
+    }, { sticky: true });
+  }
+  const repaintName = () => { titleNote(); if (current === 'scr-lobby') topbar('#lobbyBar'); };
+  // 계정 창: 닉네임 바꾸기, 로그아웃
+  async function account() {
+    const u = Store.user();
+    if (!u || Game.active) return;
+    const v = await modal(`<h3>계정</h3>
+      <dl class="acct"><dt>아이디</dt><dd>${esc(u.id)}</dd><dt>저장</dt><dd>${SYNC_TXT[Store.status()] || '-'}</dd></dl>
+      <form class="nick-form" novalidate><label class="fld"><span>닉네임</span><input name="anick" type="text" autocomplete="nickname" maxlength="10" value="${esc(st.nick)}" placeholder="2~10자"></label>
+        <button type="submit" class="btn small">바꾸기</button></form>
+      <p class="auth-msg" role="status" hidden></p>
+      <div class="modal-actions col"><button type="button" class="btn" data-v="">닫기</button>
+        <button type="button" class="btn ghost" data-v="logout">로그아웃</button>
+        ${st.tutorial.done ? '<button type="button" class="btn ghost" data-v="reset">처음부터 다시 하기</button>' : ''}</div>`, (box) => {
+      const f = $('form', box), msg = $('.auth-msg', box);
+      const say = (t, bad) => { msg.textContent = t; msg.hidden = false; msg.classList.toggle('bad', !!bad); };
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const n = cleanNick(f.elements.anick.value);
+        if (!nickOK(n)) return say(NICK_MSG, true);
+        if (n === st.nick) return say('지금 쓰는 닉네임이에요');
+        Store.setNick(n); f.elements.anick.value = n; repaintName(); Sfx.click(); say(`닉네임을 ${n}(으)로 바꿨어요`);
+      };
+    });
+    if (v === 'logout') return logout();
+    if (v === 'reset') return askReset();
+  }
+  async function logout() {
+    toast('로그아웃하는 중이에요');
+    if (!(await Store.signOut(false))) {
+      const v = await modal(`<h3>아직 서버에 올리지 못한 진행이 있어요</h3><p>인터넷이 연결된 뒤에 로그아웃하면 그대로 이어서 할 수 있어요. 지금 로그아웃하면 서버에 올리지 못한 진행은 사라져요.</p>
+        <div class="modal-actions"><button type="button" class="btn ghost" data-v="no">취소</button><button type="button" class="btn danger" data-v="yes">그래도 로그아웃</button></div>`);
+      if (v !== 'yes') return;
+      await Store.signOut(true);
+    }
+    st = Store.state; Sfx.set(st.sound); show('scr-title'); titleNote(); toast('로그아웃했어요');
+  }
+  async function askReset() {
+    const v = await modal(`<h3>처음부터 다시 할까요?</h3><p>지금까지 모은 선수 카드, 코인, 리그 기록이 모두 지워져요. 되돌릴 수 없어요.</p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-v="no">아니요</button><button type="button" class="btn danger" data-v="yes">모두 지우고 다시 시작</button></div>`);
+    if (v !== 'yes') return;
+    Store.reset(); st = Store.state;
+    if (current !== 'scr-title') show('scr-title');
+    titleNote(); toast('새 게임으로 준비했어요');
+  }
+  // 하던 경기를 그대로 두고 떠난다 (서버 저장을 불러왔거나 로그인이 풀렸을 때)
+  function leaveGame() { if (current === 'scr-game') Game.stop(); gameOpts = null; if (modalClose) modalClose(null); }
+
   /* ---------- 연결 ---------- */
   function wire() {
-    $('#btnStart').onclick = () => { Sfx.unlock(); Sfx.click(); enter(); };
+    let starting = false;
+    $('#btnStart').onclick = async () => {
+      if (starting) return;
+      Sfx.unlock(); Sfx.click();
+      if (Store.online()) {
+        starting = true;
+        try {
+          if (!Store.user()) { if (!(await login())) return; }
+          else if (!Store.ready()) {
+            // 로그인은 돼 있는데 이 기기에 사본이 없다 → 서버에서 가져와야 시작할 수 있다
+            toast('저장된 게임을 불러오는 중이에요');
+            try { await Store.attach(); } catch (e) { toast(authMsg(e)); return; }
+            st = Store.state; Sfx.set(st.sound); titleNote();
+          }
+          await pickGame();
+          if (!st.nick) { await nickModal(); titleNote(); }
+        } finally { starting = false; }
+        if (!Store.user()) return;
+      }
+      enter();
+    };
     $('#gMenu').onclick = gameMenu;
     document.addEventListener('click', async (e) => {
       const go = e.target.closest('[data-go]'), act = e.target.closest('[data-act]');
@@ -468,19 +646,30 @@ const UI = (() => {
       if (act && act.dataset.act === 'shop') toast('상점은 아직 잠겨 있어요');
       if (act && act.dataset.act === 'song') toggleSong();
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
-      if (e.target.id === 'btnReset') {
-        const v = await modal(`<h3>처음부터 다시 할까요?</h3><p>지금까지 모은 선수 카드, 코인, 리그 기록이 모두 지워져요. 되돌릴 수 없어요.</p>
-          <div class="modal-actions"><button type="button" class="btn ghost" data-v="no">아니요</button><button type="button" class="btn danger" data-v="yes">모두 지우고 다시 시작</button></div>`);
-        if (v === 'yes') { Store.reset(); st = Store.state; titleNote(); toast('새 게임으로 준비했어요'); }
-      }
+      if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }
+      if (e.target.id === 'btnReset') askReset();
     });
-    document.addEventListener('visibilitychange', () => { Sfx.pause(document.hidden); if (document.hidden) songBtn(false); if (document.hidden && Game.active) gameMenu(); });
+    document.addEventListener('visibilitychange', () => {
+      Sfx.pause(document.hidden); if (document.hidden) songBtn(false); if (document.hidden && Game.active) gameMenu();
+      // 서버 저장: 화면이 가려질 때 바로 올리고, 돌아오면 다른 기기에서 더 진행했는지 확인한다
+      if (document.hidden) Store.flush(); else Store.refresh();
+    });
+    window.addEventListener('pagehide', () => Store.flush());
+    window.addEventListener('online', () => Store.refresh(true));
     let rz = 0;
     window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (current !== 'scr-game') drawBg(); }, 120); });
   }
   function boot(hot) {
     st = Store.load(); Sfx.set(st.sound);
     wire(); drawTitleArt(); drawBg(); titleNote();
+    // 로그인 계정: 다른 기기에서 저장한 게임이 서버에 있으면 그것으로 바꾼다
+    Store.onServer = () => {
+      st = Store.state; Sfx.set(st.sound); titleNote();
+      if (current === 'scr-title') return;
+      leaveGame(); enter(); toast('다른 기기에서 저장한 게임을 불러왔어요');
+    };
+    Store.onSignedOut = () => { leaveGame(); st = Store.state; show('scr-title'); titleNote(); toast('다시 로그인해 주세요'); };
+    Store.refresh(true);
     Store.initCloud(() => !Game.active, () => {
       st = Store.state; Sfx.set(st.sound); titleNote();
       if (current !== 'scr-title') enter();
@@ -504,7 +693,7 @@ const UI = (() => {
       if (hot.screen === 'scr-game' && st.game && st.tutorial.done) playLeague(); else enter();
     }
   }
-  return { boot, show };
+  return { boot, show, get screen() { return current; } };
 })();
 
 if (window.claude && window.claude.hot && window.claude.hot.ready) window.claude.hot.ready((d) => UI.boot(d || {}));

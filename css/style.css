@@ -350,6 +350,48 @@ button.card:hover { transform: translateY(-4px); }
 .modal-box p { color: var(--dim); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 6px; }
 .modal-actions.col { flex-direction: column; align-items: stretch; }
+/* ---------- 로그인·계정 ---------- */
+.auth, .nick-form { display: flex; flex-direction: column; gap: 10px; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: var(--night2); }
+.auth-tabs button { border: 0; border-radius: 10px; padding: 7px 0; background: none; font-family: var(--fd); font-size: 19px; color: var(--dim); cursor: pointer; }
+.auth-tabs button[aria-selected="true"] { background: var(--amber); color: #1b1400; }
+.fld { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fld > span { font-size: 14px; color: var(--dim); }
+.fld input { width: 100%; min-width: 0; font: inherit; font-size: 17px; color: var(--chalk); background: #0a1026; border: 2px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.fld input::placeholder { color: #6f7aa8; font-size: 15px; }
+.fld input:focus { outline: none; border-color: var(--amber); }
+.auth-hint { font-size: 14px; }
+.modal-box .auth-msg { font-size: 15px; color: var(--chalk); }
+.modal-box .auth-msg.bad { color: #ff9c9c; }
+.nick-form { flex-direction: row; align-items: flex-end; }
+.nick-form .fld { flex: 1; }
+.nick-form .btn { flex: 0 0 auto; margin-bottom: 5px; }
+.acct { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+.acct dt { color: var(--dim); font-size: 14px; align-self: center; }
+.acct dd { margin: 0; overflow-wrap: anywhere; }
+/* 로비 상단 바: 코인 자릿수가 늘어도 두 줄로 밀리지 않게, 팀 이름 쪽이 줄어든다 */
+#lobbyBar { flex-wrap: nowrap; }
+#lobbyBar .tb-title { display: none; }
+#lobbyBar .tb-right { flex: none; }
+.tb-back, .tb-btn { white-space: nowrap; }
+.tb-team { min-width: 0; }
+.tb-team > svg { flex: none; }
+.tb-team b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-acct { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; min-width: 0; }
+.tb-acct span { display: flex; flex-direction: column; min-width: 0; line-height: 1.12; }
+.tb-acct small { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--amber); }
+@media (max-height: 480px) and (orientation: landscape) {
+  .modal-box { padding: 14px 18px; gap: 8px; }
+  .modal-box h3 { font-size: 22px; line-height: 1.2; }
+  .modal-actions.col { flex-direction: row; }
+  .modal-actions.col .btn { flex: 1 1 0; padding: 9px 8px; font-size: 16px; }
+  .nick-form .btn { margin-bottom: 3px; }
+  .auth { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+  .auth > :not(.fld) { grid-column: 1 / -1; }
+  .auth-tabs button { padding: 4px 0; font-size: 17px; }
+  .fld input { padding: 5px 12px; }
+  .auth-hint { font-size: 13px; line-height: 1.3; }
+}
 .bigrank { font-size: 60px !important; color: var(--amber); line-height: 1.1; }
 .detail { display: flex; gap: 20px; flex-wrap: wrap; }
 .detail-card { flex: 0 0 200px; margin: 0 auto; }
