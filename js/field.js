@@ -3,7 +3,7 @@
 'use strict';
 
 const Field = (() => {
-  let W = 800, H = 500;
+  let W = 800, H = 500, pad = 0, padTop = 0;
   const cam = { D: 11, H: 4.3, tilt: 0, f: 800, cx: 400, cy: 150, st: 0, ct: 1, t: 0 };
   // 스트라이크존: 절반 폭, 중심 높이, 절반 높이 (피트)
   const ZONE = { hw: 0.83, cz: 2.5, hh: 0.95 };
@@ -39,12 +39,21 @@ const Field = (() => {
   const stars = [];
   (function () { const r = seeded(77); for (let i = 0; i < 70; i++) stars.push([r(), r(), 0.4 + r() * 1.1, r()]); })();
 
-  function setSize(w, h) { W = w; H = h; }
+  // pad: 화면 아래쪽에서 조작 버튼이 차지하는 높이. 타석(타자의 발)이 그보다 위에 오게 카메라를 잡는다
+  // top: 화면 위쪽에서 연습 안내 상자가 차지하는 높이. 자리가 모자라면 장면을 줄여 투수와 타자의 머리가 그 아래로 오게 한다
+  function setSize(w, h, bottomPad, topPad) { W = w; H = h; pad = bottomPad || 0; padTop = topPad || 0; }
   function pitchCam() {
     // 위로는 전광판, 아래로는 홈플레이트까지 보이게. 세로 화면에서는 타자가 들어오게 넓게 잡고 조작 버튼 위로 올린다.
     const tall = H > W * 1.15;
-    const ppf = clamp(Math.min(W / (tall ? 7.1 : 7.4), (H - 20) / 7.25), 34, 96);
-    const lift = tall ? clamp(H - ppf * 7.25 - 20, 0, H * 0.12) : 0;
+    const need = H > W * 0.85 ? pad : 0, top = padTop;   // 가로로 넓은 화면에서는 버튼이 양쪽 구석에 있어, 타자를 옆으로 비켜 세운다 (game.js drawBatter)
+    let ppf = clamp(Math.min(W / (tall ? 7.1 : 7.4), (H - 20) / 7.25, (H - 20 - need) / 6.65), 34, 96), room = Infinity;
+    if (top) {
+      // 발밑에서 머리까지: 투수는 4.65칸, 타자는 그림 98칸(game.js drawBatter의 크기 u에 따라 달라진다)
+      const tallest = () => Math.max(4.65, 98 * clamp((W / 2 / ppf - 1) / 59, 0.042, 0.056));
+      for (let i = 0; i < 4; i++) ppf = Math.max(34, Math.min(ppf, (H - need - top) / tallest(), (H - top) / (tallest() + 0.6)));
+      room = Math.max(0, H - top - (tallest() + 0.6) * ppf);
+    }
+    const lift = Math.max(Math.min(tall ? clamp(H - ppf * 7.25 - 20, 0, H * 0.12) : 0, room), need - ppf * 0.6);
     return { D: 11, H: 4.3, tilt: 0, f: ppf * 11, cx: W / 2, cy: H - ppf * 4.9 - lift };
   }
   function fieldCam() {

@@ -463,6 +463,14 @@ button.card:hover { transform: translateY(-4px); }
 .pt kbd { margin-left: auto; font-family: var(--fl); font-weight: 700; font-size: 12px; color: #8f9ac6; }
 .pt.on { border-color: var(--pc); background: rgba(10, 16, 38, .96); box-shadow: 0 0 0 2px var(--pc), 0 0 14px var(--pc); }
 @media (pointer: coarse) { .pt kbd { display: none; } }
+/* 세로 화면: 타자는 존 바로 옆, 화면 가장자리까지 서 있다. 구종 버튼을 세로로 쌓으면 타자의 다리를 덮으므로
+   던지기 버튼 높이 안에 들어가는 두 줄로 놓고, 경기장은 그 윗선보다 위에 타석이 오게 그린다 (game.js의 measure) */
+@media (orientation: portrait) {
+  .ctl-right { right: 14px; bottom: 16px; }
+  .ctl-left { left: 12px; bottom: 16px; right: calc(14px + clamp(92px, 22vmin, 132px) + 12px); max-width: 420px; display: grid; grid-template-columns: 1fr 1fr; gap: 7px; align-items: end; }
+  .pt { min-width: 0; padding: 6px 9px; gap: 6px; font-size: clamp(13px, 4.2vw, 17px); white-space: nowrap; }
+  .pt kbd { display: none; }
+}
 
 .callout {
   position: absolute; left: 50%; top: 24%; transform: translate(-50%, -50%) scale(.6); opacity: 0; pointer-events: none; white-space: nowrap;
@@ -493,7 +501,27 @@ button.card:hover { transform: translateY(-4px); }
 .coach { position: absolute; right: 12px; top: 10px; z-index: 4; width: min(46%, 340px); background: rgba(16, 23, 54, .95); border: 2px solid var(--amber); border-radius: 16px; padding: 10px 14px; font-size: 15px; display: flex; flex-direction: column; gap: 6px; }
 .coach p { color: var(--chalk); } .coach b { color: var(--amber); font-weight: 400; }
 .coach .goal { font-size: 17px; } .coach .btn { align-self: flex-end; }
-@media (orientation: portrait) { .coach { left: 10px; right: 10px; top: 40px; width: auto; } }
+/* 가로 화면(태블릿·컴퓨터)의 연습: 타자는 좌타·우타에 따라 양쪽에 서므로, 구석의 카드 대신 경기장 맨 위에 납작한 띠로 둔다 */
+@media (orientation: landscape) and (min-height: 481px) {
+  .coach { left: 12px; right: 12px; top: 8px; width: auto; max-width: 880px; margin-inline: auto; padding: 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; }
+  .coach > .kicker { grid-area: 1 / 1; }
+  .coach > p:nth-child(2) { grid-area: 2 / 1; }
+  .coach > .goal { grid-area: 1 / 2; justify-self: end; white-space: nowrap; }
+  .coach > .btn { grid-area: 2 / 2; justify-self: end; align-self: center; }
+  .coach:not([hidden]) ~ .vs { display: none; }
+}
+/* 세로 화면의 연습: 안내 상자가 투수와 타자를 덮지 않게 하늘 쪽(경기장 맨 위)에 납작하게 둔다.
+   목표와 건너뛰기를 한 줄에 놓고, 그 자리에 있던 선수 능력치 표시는 연습 동안 숨긴다 */
+@media (orientation: portrait) {
+  .coach { left: 8px; right: 8px; top: 8px; width: auto; padding: 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; }
+  .coach > .kicker, .coach > p:nth-child(2) { grid-column: 1 / -1; }
+  .coach > .goal { grid-area: 3 / 1; }
+  .coach > .btn { grid-area: 3 / 2; align-self: center; }
+  .coach:not([hidden]) ~ .vs { display: none; }
+}
+@media (orientation: portrait) and (pointer: coarse) { .coach .kbd-tip { display: none; } }   /* 터치 화면에는 키보드 안내가 필요 없다 */
+@media (orientation: portrait) and (max-height: 700px) { .coach { font-size: 13.5px; line-height: 1.4; padding: 7px 11px; gap: 2px 10px; } .coach .goal { font-size: 15px; } }
+@media (orientation: portrait) and (max-height: 600px) { .coach { top: 4px; font-size: 12.5px; line-height: 1.35; padding: 5px 10px; gap: 1px 8px; } .coach .goal { font-size: 14px; } .coach .btn { padding: 3px 10px; min-height: 0; } }
 /* 가로로 눕힌 휴대폰의 연습: 타자는 좌타·우타에 따라 왼쪽에도 오른쪽에도 서므로, 안내 상자는 경기장을 가리지 않게
    화면 맨 위(전광판 자리)에 납작한 띠로 둔다. 투수·스트라이크존·타자·버튼은 그대로 보인다. */
 @media (max-height: 480px) and (orientation: landscape) {
@@ -508,7 +536,10 @@ button.card:hover { transform: translateY(-4px); }
   .coach > .btn { grid-area: 2 / 2; justify-self: end; align-self: center; }
   .coach .kbd-tip { display: none; }
 }
-@media (max-height: 460px) { .ctl-left { flex-direction: row; flex-wrap: wrap; max-width: 60%; } .pt { min-width: 0; } }
+/* 가로로 눕힌 휴대폰: 구종 버튼을 가로로 늘어놓으면 타자의 다리를 덮으므로, 왼쪽 가장자리에 좁게 세로로 쌓는다 */
+@media (max-height: 460px) and (orientation: landscape) { .ctl-left { left: 12px; bottom: 12px; gap: 5px; } .pt { min-width: 100px; padding: 3px 9px; font-size: 15px; border-radius: 10px; } }
+/* 아주 낮은 가로 화면: 왼쪽 위 능력치 표시가 우타자의 헬멧에 닿지 않게 작게 올려 붙인다 */
+@media (max-height: 350px) and (orientation: landscape) { .vs { top: 3px; padding: 1px 8px; font-size: 12px; } .vs b { font-size: 13px; } .g-menu { top: 3px; padding: 1px 10px; font-size: 13px; } }
 
 /* ---------- 움직임 ---------- */
 @keyframes pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.5); } 14% { opacity: 1; transform: translate(-50%, -50%) scale(1.12); } 24%, 74% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -62%) scale(1); } }

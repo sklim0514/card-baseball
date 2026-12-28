@@ -13,7 +13,7 @@ const Game = (() => {
   const REL = (() => { const q = Art.pitchSide(Art.RELEASE), u = 0.061 * PIT_BOOST * (q.zoom || 1); return [q.hR[0] * u, 0.8 + (1 - q.hR[1]) * u]; })();
   const AIM_MAX = 1.75;
 
-  let cv, ctx, W = 0, H = 0, dpr = 1;
+  let cv, ctx, W = 0, H = 0, dpr = 1, pad = 0, padTop = 0, sideL = 0, sideR = 0;
   let g = null;            // 저장되는 경기 상태
   let S = null;            // 연출용 임시 상태
   let cfg = {};
@@ -652,16 +652,35 @@ const Game = (() => {
     info.innerHTML = mine
       ? `<b>${esc(bt.name)}</b> 파워 ${bt.s[0]} · 주력 ${bt.s[2]}`
       : `<b>${esc(pit.name)}</b> 구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}`;
+    measure();
   }
 
+  // 조작 버튼이 화면 아래쪽에서 차지하는 높이. 세로 화면에서는 이만큼을 비우고 그 위에 타석을 잡아, 버튼이 타자를 가리지 않게 한다.
+  // 공격·수비가 바뀔 때 화면이 출렁이지 않게, 한 번 잰 값보다 작아지지는 않는다 (화면 크기가 바뀌면 다시 잰다)
+  function measure() {
+    if (!cv) return;
+    const box = cv.parentElement.getBoundingClientRect(); let top = box.bottom;
+    sideL = sideR = 0;   // 가로 화면: 버튼이 왼쪽·오른쪽 가장자리에서 차지하는 폭 (타자를 그만큼 안쪽에 세운다)
+    for (const id of ['#actBtn', '#pitchList']) {
+      const el = $(id); if (el.hidden) continue;
+      const r = el.getBoundingClientRect(); if (!r.height) continue;
+      top = Math.min(top, r.top);
+      if (id === '#actBtn') sideR = Math.round(box.right - r.left) + 10; else sideL = Math.round(r.right - box.left) + 10;
+    }
+    pad = Math.max(pad, Math.round(box.bottom - top) + 14);   // 발밑 그림자까지 버튼 위로
+    // 연습 안내 상자가 경기장 위쪽을 덮고 있으면 그 높이 (가로 휴대폰에서는 전광판 자리에 떠 있어 해당 없음)
+    const coach = $('#coach'), c = coach && !coach.hidden ? coach.getBoundingClientRect() : null;
+    padTop = c && c.height && c.top >= box.top - 1 ? Math.round(c.bottom - box.top) + 6 : 0;
+  }
   function resize() {
     if (!cv) return;
     const r = cv.parentElement.getBoundingClientRect();
     const w = Math.max(200, r.width), h = Math.max(200, r.height), d = Math.min(2, window.devicePixelRatio || 1);
-    if (w === W && h === H && d === dpr && cv.width === Math.round(w * d)) return;
-    W = w; H = h; dpr = d;
-    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-    Field.setSize(W, H);
+    if (w !== W || h !== H || d !== dpr || cv.width !== Math.round(w * d)) {
+      W = w; H = h; dpr = d; pad = 0;
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    }
+    measure();
   }
   const minChar = () => 34 * clamp(W / 800, 0.62, 1.15);
   function drawChar(e) {
@@ -728,7 +747,9 @@ const Game = (() => {
     const bt = batter(), side = handSign(bt), k = Field.proj(0, 0.2, 0).k;
     // 타자 그림은 가운데에서 앞(얼굴)으로 34칸, 뒤(어깨 위로 눕힌 방망이 끝)로 25칸쯤 된다. 얼굴이 존을 가리지 않으면서 화면에 다 들어오게 크기와 자리를 잡는다
     const vis = W / 2 / k, u = clamp((vis - 1) / 59, 0.042, 0.056), sc = k * u;
-    const bx = clamp(vis - 25 * u - 0.05, 0.95 + 34 * u, 3.3);
+    // 버튼이 있는 쪽에 설 때는 다리가 버튼에 가리지 않게 그 폭만큼 안쪽으로 (우타자는 왼쪽, 좌타자는 오른쪽에 선다)
+    const res = (side > 0 ? sideL : sideR) / k;
+    const bx = clamp(Math.min(vis - 25 * u - 0.05, vis - res - 18 * u), 0.95 + 34 * u, 3.3);
     const p = Field.proj(-side * bx, 0.2, 0), pc = S.pitch;
     const dt = Math.min(0.05, Math.max(0, (now - (S.ldT || now)) / 1000)); S.ldT = now;
     S.ld += clamp(batLoad(now) - S.ld, -dt * 5, dt * 9);
@@ -747,6 +768,7 @@ const Game = (() => {
   function render(now) {
     const t = now / 1000;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    Field.setSize(W, H, pad, padTop);   // 다른 화면의 배경도 같은 경기장을 그리므로, 크기는 매번 경기 화면 것으로 맞춘다
     Field.setCam(S.camT);
     const tA = teamById(g.teams[0]), tH = teamById(g.teams[1]), camU = Field.cam.t;
     Field.draw(ctx, { time: t, cheer: S.cheer, board: { l: tA.abbr, r: tH.abbr, ls: g.R[0], rs: g.R[1], hr: !!S.hr } });
@@ -896,7 +918,7 @@ const Game = (() => {
   function start(opts) {
     cfg = opts; g = opts.state; token++; active = true;
     Sfx.crowd(true);
-    cv = $('#cv'); ctx = cv.getContext('2d');
+    cv = $('#cv'); ctx = cv.getContext('2d'); pad = 0;
     resetScene(); hud(); resize(); bind();
     $('#hrText').classList.remove('show'); $('#banner').classList.remove('show');
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
