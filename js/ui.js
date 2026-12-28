@@ -137,7 +137,7 @@ const UI = (() => {
   function tutPack() {
     const t = myTeam();
     const strip = '<div class="strip"><span class="cut">✂</span><b>뜯는 곳</b><span class="arrows">▶ ▶ ▶</span></div>';
-    tutHTML(`<div class="panel center">
+    tutHTML(`<div class="panel center duo duo-pack">
       <p class="kicker">튜토리얼 2 / 5</p><h2>선수 10명 패키지를 뜯으세요</h2>
       <p class="desc">팩 위쪽 <b>뜯는 곳</b>을 왼쪽에서 오른쪽으로 쭉 밀어 주세요.</p>
       <div class="pack-stage"><div class="pack" id="pack" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
@@ -182,7 +182,7 @@ const UI = (() => {
   function tutReveal(ids) {
     const t = myTeam();
     let i = 0, flipped = false;
-    tutHTML(`<div class="panel center">
+    tutHTML(`<div class="panel center duo duo-rv">
       <p class="kicker">튜토리얼 2 / 5</p><h2>어떤 선수가 나올까요?</h2>
       <div class="rv-stage" id="rvStage"><button type="button" class="flip" id="flip" aria-label="카드 뒤집기"><span class="flip-in">
         <span class="flip-back cardback" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">${emblemSVG(t, 84)}<b>선수팩</b></span>
@@ -257,7 +257,7 @@ const UI = (() => {
   }
   function tutBat() {
     practice('bat', (p) => `<p class="kicker">튜토리얼 4 / 5 · 타격 연습</p>
-      <p>공이 <b>스트라이크존</b>(흰 네모)에 들어오는 순간, 둥근 <b>스윙</b> 버튼을 누르세요. 키보드는 스페이스바예요.</p>
+      <p>공이 <b>스트라이크존</b>(흰 네모)에 들어오는 순간, 둥근 <b>스윙</b> 버튼을 누르세요.<span class="kbd-tip"> 키보드는 스페이스바예요.</span></p>
       <p class="goal">공 맞히기 <b>${Math.min(p.hits, 2)} / 2</b></p>`, (p) => p.hits >= 2 || p.n >= 12, tutPitch);
   }
   function tutPitch() {
