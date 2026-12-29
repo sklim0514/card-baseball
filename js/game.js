@@ -400,9 +400,11 @@ const Game = (() => {
     hud();
     persist();
     if (meBat()) {
-      const hold = S.hold || 0; S.hold = 0;   // 경기를 막 시작했을 때는 인사말이 끝나도록 조금 더 기다린다
+      const hold = S.hold || 0, upTo = S.wait || 0; S.hold = 0; S.wait = 0;
       await sleep((cfg.practice ? 1200 : 900) + hold);
       if (tk !== token || S.phase !== 'idle') return;
+      // 경기를 시작할 때와 공수가 바뀐 뒤에는, 중계가 이닝 정리와 선두 타자 소개를 마칠 때까지 첫 공을 조금 기다린다 (실제 중계처럼)
+      for (let t = 0; t < upTo && Cast.on && Cast.busy; t += 150) { await sleep(150); if (tk !== token || S.phase !== 'idle') return; }
       beginPitch(cpuPitch());
     }
   }
@@ -487,7 +489,7 @@ const Game = (() => {
       S.ball = { kind: 'free', t0: now, from: at, vel: [sx * rnd(40, 90), rnd(-30, 30), rnd(25, 60)] };
       countCall('foul'); persist(); callout('파울', 'foul'); hud();
       emit('pitch', { kind: 'foul', mine });
-      talk('pitch', Object.assign(pitchInfo(p), { kind: 'foul', end: null, scored: 0 }));
+      talk('pitch', Object.assign(pitchInfo(p), { kind: 'foul', end: null, scored: 0, side: sx }));
       await sleep(900); if (tk !== token) return;
       return nextPitch();
     }
@@ -620,7 +622,7 @@ const Game = (() => {
     const tk = token;
     S.marks = []; S.hist = [];
     g.hp = (g.hp || 0) + 1;   // 이번 공격에 나온 타자 수 (삼자범퇴를 알아보려고 센다)
-    const was = { team: teamById(g.teams[g.half]), pit: pitcher().name, pc: g.pc[1 - g.half], runs: g.line[g.half][g.inn - 1] || 0, three: g.hp === 3 && !g.hreach, lob: g.bases.filter((v) => v != null).length };
+    const was = { team: teamById(g.teams[g.half]), pit: pitcher().name, pc: g.pc[1 - g.half], runs: g.line[g.half][g.inn - 1] || 0, three: g.hp === 3 && !g.hreach, lob: g.bases.filter((v) => v != null).length, left: g.bases.map((v) => v != null) };
     let r = paDone(), changed = false;
     if (r === 'change') { r = doChange(); changed = r !== 'over'; g.hp = 0; g.hreach = 0; }
     g.pend = false;
@@ -631,7 +633,8 @@ const Game = (() => {
       Sfx.songStop(0.8); S.songN = 0;
       hud();
       banner('공수교대', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700);
-      talk('change', { prevTeam: was.team, prevPit: was.pit, prevPc: was.pc, halfRuns: was.runs, three: was.three, lob: was.lob });
+      talk('change', { prevTeam: was.team, prevPit: was.pit, prevPc: was.pc, halfRuns: was.runs, three: was.three, lob: was.lob, left: was.left });
+      S.wait = 7000;
       await sleep(1800); if (tk !== token) return;
     }
     talk('batter', { lead: changed });
@@ -994,7 +997,7 @@ const Game = (() => {
     if (g.pend) { hud(); endPA(); return; }
     if (!cfg.practice) {
       const fresh = !g.started;
-      if (fresh) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); talk('start'); S.hold = Cast.on ? 6000 : 2500; }   // 중계의 첫인사가 끝난 뒤에 첫 공을 던진다
+      if (fresh) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); talk('start'); S.hold = 2500; S.wait = 10000; }   // 중계의 첫인사가 끝난 뒤에 첫 공을 던진다
       else { banner('이어하기', `${halfName()} ${g.outs}아웃 · ${g.R[0]} : ${g.R[1]}`, 1500); talk('resume'); }
       talk('batter', { lead: fresh });
     }
