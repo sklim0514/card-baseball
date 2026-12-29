@@ -50,7 +50,7 @@ const Cast = (() => {
     const tone = TONE[prefs.tone] || (v && isMale(v) ? 1 : TONE.l), quick = v && ROBOT.test(v.name) ? 1.22 : 1;   // 이 목소리들은 기본 빠르기가 느리다
     return role === 'col' ? { voice: v, rate: 1.06 * quick, pitch: tone * (c === p ? 0.86 : 1) } : { voice: v, rate: 1.2 * quick, pitch: tone };
   }
-  const PAUSE = [0.11, 0.24, 0.04];   // 조각 사이에 쉬는 시간(초): 쉼표 뒤 · 문장이 끝난 뒤 · 말이 이어질 때("박승민의" 뒤)
+  const PAUSE = [0.10, 0.21, 0.04, 0.13];   // 조각 사이에 쉬는 시간(초): 쉼표 뒤 · 문장이 끝난 뒤 · 말이 이어질 때("박승민의" 뒤) · 외친 말 뒤 (묶음의 index.json 에 값이 있으면 그것을 쓴다)
   const soundOn = () => sound && !hidden;                               // 소리를 낼 수 있다
   const ok = () => !hidden && prefs.on && (soundOn() || prefs.cap);     // 목소리든 자막이든 중계를 한다
 
@@ -134,21 +134,23 @@ const Cast = (() => {
   // AI 음성: 조각을 차례로 이어서 튼다. 쉼표로 끝난 조각 뒤는 짧게, 문장이 끝난 조각 뒤는 조금 길게 쉰다
   // mark(조각마다 시작 시각, 길이): 자막이 목소리를 따라가도록 알려 준다 (지금부터 몇 초 뒤인지. 목소리 파일이 없는 조각은 길이 0)
   function playClips(it, id, end, read, mark) {
-    const v = Sfx.voice(), table = (VO.idx.clips || {})[it.role] || {};
+    const v = Sfx.voice(), table = (VO.idx.clips || {})[it.role] || {}, hot = (it.role === 'pbp' && (VO.idx.clips || {}).hot) || {};
     const list = it.segs.filter((x) => (table[x] ? true : (miss(it.role, x), false)));
     if (!v || !list.length) return read();
     if (v.ac.state !== 'running') { works = false; return read(); }   // 아직 소리를 낼 수 없는 화면이면 자막만
     cur.wd = setTimeout(end, 5000);   // 소리를 푸는 데 너무 오래 걸리면 넘어간다
-    Promise.all(list.map((x) => buffer(v.ac, it.role, x, table[x]))).then((clips) => {
+    // 외침 바로 앞에 오는 "박상희의" 는 높게 읽힌 것으로 바꿔 쓴다 ("박상희의 역전 투런 홈런!" 한가운데서 목소리가 꺼지지 않게)
+    const lead = (x, i) => hot[x] && /!$/.test(list[i + 1] || '');
+    Promise.all(list.map((x, i) => (lead(x, i) ? buffer(v.ac, 'hot', x, hot[x]) : buffer(v.ac, it.role, x, table[x])))).then((clips) => {
       if (!cur || cur.id !== id) return;
       clearTimeout(cur.wd);
       const g = v.ac.createGain(); g.gain.value = VO.idx.gain || 1; g.connect(v.out);
-      const t0 = v.ac.currentTime, starts = [];
+      const t0 = v.ac.currentTime, starts = [], gap = VO.idx.pause || PAUSE;
       let t = t0 + 0.03;
       const srcs = clips.map((c, i) => {
         const x = v.ac.createBufferSource(); x.buffer = c.b; x.connect(g); x.start(t, c.from, c.len);
         starts.push(t - t0);
-        t += c.len + (i === clips.length - 1 ? 0 : /,$/.test(list[i]) ? PAUSE[0] : /[.!?]$/.test(list[i]) ? PAUSE[1] : PAUSE[2]);
+        t += c.len + (i === clips.length - 1 ? 0 : /,$/.test(list[i]) ? gap[0] : /!$/.test(list[i]) ? gap[3] : /[.?]$/.test(list[i]) ? gap[1] : gap[2]);   // 외친 말("큽니다!") 뒤에는 숨 돌릴 틈 없이 다음 말이 온다
         return x;
       });
       if (mark) {
