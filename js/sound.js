@@ -457,6 +457,8 @@ const Sfx = (() => {
     pause(v) { hidden = !!v; if (hidden) { bedStop(); songStop(0.1); } mute(hidden); if (!hidden) bedWant(); },
     unlock() { ctx(); },
     duck,
+    // 중계 목소리(cast.js)가 소리를 내보낼 곳. 소리가 꺼져 있거나 화면이 가려져 있으면 null
+    voice() { const a = ctx(); return a ? { ac: a, out: mix(a) } : null; },
     ready() { return prep(); },
     click() { tone(660, 880, 0.07, 'triangle', 0.08); },
     tear() { noise(0.09, 0.16, 3200, 0.6); },

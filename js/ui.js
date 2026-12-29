@@ -569,42 +569,52 @@ const UI = (() => {
   function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Cast.set(st.sound); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
   /* ---------- 중계 설정: 켜고 끄기, 캐스터·해설위원 목소리 고르기 ---------- */
   function castPanel() {
+    let seen = '', watch = 0;
     const opt = (v, cur, text) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(text)}</option>`;
     const html = () => {
       const c = Cast.info();
       const pickV = (key, auto) => `<select data-pref="${key}" aria-label="목소리">${opt('', c[key], auto ? `자동 (${auto})` : '자동')}${c.voices.map((v) => opt(v.name, c[key], v.label)).join('')}</select>`;
       const tog = (key) => `<button type="button" class="btn ghost small" data-c="${key}" aria-pressed="${c[key]}">${c[key] ? '켜져 있어요' : '꺼져 있어요'}</button>`;
+      const dev = !c.ai && c.supported;   // 기기 목소리를 고르는 줄을 보여 줄지
+      seen = c.voice;
       return `<h3>중계 설정</h3>
         <p>캐스터와 해설위원이 경기를 중계해요. 하는 말은 경기 화면 맨 아래에 자막으로도 나와요.</p>
-        ${!c.supported ? '<p class="note">이 브라우저는 글자를 소리로 읽지 못해서, 자막으로만 중계해요.</p>'
-    : c.voices.length ? '' : '<p class="note">이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정의 글자 읽어주기(TTS)에서 한국어 음성을 받으면 여기에 나타나요.</p>'}
+        ${c.ai ? (c.voice === 'loading' ? '<p class="note">AI 목소리를 받는 중이에요. 다 받을 때까지는 기기 목소리로 중계해요.</p>' : c.voice === 'fail' ? '<p class="note">AI 목소리를 받지 못해서 기기 목소리로 중계하고 있어요. 인터넷이 연결되면 다음 경기 때 다시 받아요.</p>' : '')
+    : !c.supported ? '<p class="note">이 브라우저는 글자를 소리로 읽지 못해서, 기기 목소리로는 자막만 나와요.</p>'
+      : c.voices.length ? '' : '<p class="note">이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정의 글자 읽어주기(TTS)에서 한국어 음성을 받으면 여기에 나타나요.</p>'}
         <div class="cast-rows">
           <div class="cast-row"><b>중계</b>${tog('on')}</div>
           <div class="cast-row"><b>자막</b>${tog('cap')}</div>
-          ${c.supported ? `<div class="cast-row"><b>캐스터</b>${pickV('pbp', c.auto.pbp)}<button type="button" class="btn ghost small" data-c="pbp">들어보기</button></div>
+          <div class="cast-row"><b>목소리</b><select data-pref="ai" aria-label="목소리 종류">${opt('1', c.ai ? '1' : '', 'AI 목소리 (추천)')}${opt('', c.ai ? '1' : '', '기기 목소리')}</select></div>
+          ${c.ai ? '<div class="cast-row"><b>들어보기</b><button type="button" class="btn ghost small" data-c="pbp">캐스터</button><button type="button" class="btn ghost small" data-c="col">해설위원</button></div>' : ''}
+          ${dev ? `<div class="cast-row"><b>캐스터</b>${pickV('pbp', c.auto.pbp)}<button type="button" class="btn ghost small" data-c="pbp">들어보기</button></div>
           <div class="cast-row"><b>해설위원</b>${pickV('col', c.auto.col)}<button type="button" class="btn ghost small" data-c="col">들어보기</button></div>
           <div class="cast-row"><b>목소리 높이</b><select data-pref="tone" aria-label="목소리 높이">${opt('', c.tone, `자동 (${c.auto.tone === 'n' ? '그대로' : '낮게'})`)}${opt('n', c.tone, '그대로')}${opt('l', c.tone, '낮게')}${opt('x', c.tone, '더 낮게')}</select></div>` : ''}
         </div>
-        ${c.supported ? '<p class="hint">목소리는 이 기기에 들어 있는 한국어 음성을 쓰고, 남자 목소리가 있으면 그것부터 골라요. 소리를 꺼도 자막은 나와요.</p>' : ''}
+        <p class="hint">${c.ai ? 'AI 목소리는 사람이 녹음한 것이 아니라, AI(Supertonic 3)로 만든 음성이에요.' : dev ? '이 기기에 들어 있는 한국어 음성을 쓰고, 남자 목소리가 있으면 그것부터 골라요.' : ''} 소리를 꺼도 자막은 나와요.</p>
         <div class="modal-actions"><button type="button" class="btn" data-v="ok">닫기</button></div>`;
     };
     return modal(html(), (box) => {
       const paint = () => { box.innerHTML = html(); };
+      watch = setInterval(() => { if (Cast.info().voice !== seen) paint(); }, 500);   // AI 목소리를 다 받으면 안내를 바꾼다
       box.onchange = (e) => { const s = e.target.closest('[data-pref]'); if (s) { Cast.setPref(s.dataset.pref, s.value); paint(); } };
       box.onclick = (e) => {
         const b = e.target.closest('[data-c]'); if (!b) return;
         const k = b.dataset.c;
         if (k === 'on' || k === 'cap') { Cast.setPref(k, !Cast.info()[k]); Sfx.click(); if (Game.active) Game.capBar(); return paint(); }
         Cast.unlock();
-        if (!Cast.demo(k)) return toast('소리가 꺼져 있어요. 먼저 소리를 켜 주세요');
+        const went = Cast.demo(k);
+        if (!went) return toast('소리가 꺼져 있어요. 먼저 소리를 켜 주세요');
+        if (went === 'loading') return toast('AI 목소리를 받는 중이에요. 잠시 뒤에 다시 눌러 주세요');
         setTimeout(() => { if (Cast.works === false && !$('#modal').hidden) toast('이 화면에서는 목소리가 나오지 않아요. 크롬이나 사파리에서 열어 주세요'); }, 700);
       };
-    }).then((v) => { Cast.hush(); return v; });
+    }).then((v) => { clearInterval(watch); Cast.hush(); return v; });
   }
-  // 중계가 하는 말을 경기 화면 아래 자막 줄에 적는다 (role 이 없으면 말이 끝난 것)
+  // 중계가 하는 말을 경기 화면 아래 자막 줄에 적는다 (role 이 없으면 말이 끝난 것). AI 로 만든 목소리로 말할 때는 그렇다고 밝혀 둔다
   Cast.caption((role, text) => {
     const el = $('#cap'); if (!el) return;
-    const say = el.lastElementChild;
+    const say = $('.cap-say', el);
+    $('.cap-ai', el).hidden = !Cast.aiOn;
     el.className = 'cap' + (role === 'col' ? ' col' : role ? '' : ' idle');
     el.firstElementChild.textContent = role === 'col' ? '해설' : role ? '캐스터' : '중계';
     say.textContent = text || '';
