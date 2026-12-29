@@ -49,6 +49,9 @@ const Game = (() => {
   const meBat = () => g.half === g.me;
   const handSign = (p) => (p.hand === 'L' ? -1 : 1);
   const halfName = () => `${g.inn}회${g.half ? '말' : '초'}`;
+  // 이 공이 타자의 핫존(+1)으로 왔는지 콜드존(-1)으로 왔는지 (보통 칸이나 존 밖은 0)
+  const heat = (bt, p) => { const c = zoneCell(p.zx, p.zy); return c < 0 ? 0 : zonesOf(bt)[c]; };
+  const HEAT_POW = 10;     // 핫존에서는 파워가 이만큼 오르고 콜드존에서는 내린다
 
   /* ================= 투구 ================= */
   function makePitch(pit, code, tx, ty, sigma) {
@@ -75,9 +78,12 @@ const Game = (() => {
     if (g.b === 3) pz = 0.86; else if (g.s === 2 && g.b < 2) pz = 0.44; else if (g.b + g.s === 0) pz = 0.68; else if (g.b > g.s) pz = 0.72;
     let tx, ty;
     if (Math.random() < pz) {
-      tx = pick([-0.62, 0, 0.62]); ty = pick([-0.62, 0, 0.62]);
-      if (tx === 0 && ty === 0 && Math.random() < 0.6) { tx = pick([-0.62, 0.62]); ty = pick([-0.62, 0.62]); }
-      tx += rnd(-0.16, 0.16); ty += rnd(-0.16, 0.16);
+      // 존 안 아홉 칸 가운데 하나를 노린다: 한가운데는 드물게, 구석은 조금 더. 타자의 콜드존은 더 자주, 핫존은 덜 노린다
+      const hz = zonesOf(batter());
+      const cw = hz.map((v, i) => (i === 4 ? 0.4 : i % 2 ? 1 : 1.15) * (v < 0 ? 1.4 : v > 0 ? 0.65 : 1));
+      let y = Math.random() * cw.reduce((a, c) => a + c, 0), ci = 0;
+      for (; ci < 8; ci++) { y -= cw[ci]; if (y <= 0) break; }
+      tx = (ci % 3 - 1) * 0.62 + rnd(-0.16, 0.16); ty = (1 - Math.floor(ci / 3)) * 0.62 + rnd(-0.16, 0.16);
     } else {
       const d = 1.12 + Math.random() * 0.5;
       const side = T.by < -0.3 && Math.random() < 0.6 ? 0 : Math.floor(Math.random() * 4);
@@ -110,31 +116,36 @@ const Game = (() => {
   }
   // 사용자의 스윙 → 타구
   function userContact(dt, p) {
-    const a = Math.abs(dt), d = outside(p.zx, p.zy), bt = batter();
+    const a = Math.abs(dt), d = outside(p.zx, p.zy), bt = batter(), hz = heat(bt, p);
     const qt = a <= 30 ? 1 : 1 - Math.pow((a - 30) / 100, 1.3) * 0.85;
     const ql = clamp(1 - 0.25 * Math.min(1, Math.hypot(p.zx, p.zy) / 1.41) - d * 1.3, 0.1, 1);
-    return battedBall(clamp(qt * ql, 0.03, 1), dt / HIT_WIN, p.zy, bt.s[0], handSign(bt), false);
+    // 핫존으로 온 공은 더 제대로 맞고 멀리 가고, 콜드존으로 온 공은 빗맞는다
+    const bb = battedBall(clamp(qt * ql * (hz > 0 ? 1.14 : hz < 0 ? 0.8 : 1), 0.03, 1), dt / HIT_WIN, p.zy, bt.s[0] + hz * HEAT_POW, handSign(bt), false);
+    bb.hz = hz;
+    return bb;
   }
   // 상대 타자의 판단
   function cpuDecide(p) {
     const bt = batter(), pit = pitcher();
-    const d = outside(p.zx, p.zy), inZ = d < 0.03;
+    const d = outside(p.zx, p.zy), inZ = d < 0.03, hz = heat(bt, p);   // 핫존이면 더 잘 휘두르고 잘 맞히고, 콜드존이면 그 반대
     const eye = ((bt.s[0] + bt.s[1] + bt.s[2]) / 3 - 55) / 100;
     const cen = 1 - Math.min(1, Math.hypot(p.zx, p.zy) / 1.3);
     const stuff = (pit.s[2] - 55) / 100, velo = Math.max(0, (p.kmh - 140) / 100);
     const prev = S ? S.hist[S.hist.length - 1] : null;
     const rep = prev && prev.code === p.code ? (Math.hypot(prev.zx - p.zx, prev.zy - p.zy) < 0.5 ? 0.12 : 0.05) : 0;
     let ps;
-    if (inZ) ps = 0.64 + 0.2 * cen + (g.s === 2 ? 0.16 : 0) - (g.b === 3 && g.s < 2 ? 0.22 : 0) - (g.b + g.s === 0 ? 0.1 : 0);
+    if (inZ) ps = 0.64 + 0.2 * cen + (g.s === 2 ? 0.16 : 0) - (g.b === 3 && g.s < 2 ? 0.22 : 0) - (g.b + g.s === 0 ? 0.1 : 0) + hz * 0.06;
     else ps = (0.46 - eye * 0.3 + p.brk * 0.14) * Math.exp(-d * 2.4) + (g.s === 2 ? 0.1 * Math.exp(-d * 1.6) : 0);
     if (Math.random() >= clamp(ps, 0.02, 0.97)) return { swing: false, inZ };
     const pc = inZ
-      ? 0.9 + eye * 0.2 - stuff * 0.2 - velo * (p.fast ? 0.5 : 0.15) - (1 - cen) * 0.12 - p.brk * 0.09 + rep
+      ? 0.9 + eye * 0.2 - stuff * 0.2 - velo * (p.fast ? 0.5 : 0.15) - (1 - cen) * 0.12 - p.brk * 0.09 + rep + hz * 0.07
       : 0.66 + eye * 0.25 - d * 0.75 - p.brk * 0.14 - stuff * 0.16 + rep;
     if (Math.random() >= clamp(pc, 0.04, 0.97)) return { swing: true, contact: false, dtv: gauss(0, 60), inZ };
-    const q = clamp(gauss(0.5 + eye * 0.4 + cen * 0.26 - d * 0.55 - stuff * 0.22 - p.brk * 0.08 + rep, 0.2), 0.04, 1);
+    const q = clamp(gauss(0.5 + eye * 0.4 + cen * 0.26 - d * 0.55 - stuff * 0.22 - p.brk * 0.08 + rep + hz * 0.14, 0.2), 0.04, 1);
     const dtn = clamp(gauss(0, 0.42), -1.2, 1.2);
-    return { swing: true, contact: true, dtv: dtn * 55, inZ, bb: battedBall(q, dtn, p.zy, bt.s[0], handSign(bt), true) };
+    const bb = battedBall(q, dtn, p.zy, bt.s[0] + hz * HEAT_POW, handSign(bt), true);
+    bb.hz = hz;
+    return { swing: true, contact: true, dtv: dtn * 55, inZ, bb };
   }
 
   const defOf = (pos) => {
@@ -430,6 +441,7 @@ const Game = (() => {
     S.phase = 'call'; markPitch(kind);
     if (kind !== 'swinging') Sfx.pop();
     if (mine && S.swing) timingTag(outside(p.zx, p.zy) > 0.55 ? '공이 너무 멀어요' : S.swing.dt < 0 ? '너무 빨랐어요' : '너무 늦었어요', 'bad');
+    else if (!mine && !cfg.practice && kind !== 'ball' && heat(batter(), p) < 0) timingTag('콜드존 공략!', 'good');
     const end = countCall(kind);
     if (end) g.pend = true;   // 타석이 끝났다는 표시 (중간에 꺼도 이어서 마무리)
     persist();
@@ -448,7 +460,8 @@ const Game = (() => {
     S.phase = 'play'; markPitch(bb.foul ? 'foul' : 'inplay');
     S.spark = { t0: now, pos: at };
     Sfx.crack(bb.q);
-    if (mine) timingTag(Math.abs(dt) <= 30 ? '완벽한 타이밍!' : dt < 0 ? '조금 빨랐어요' : '조금 늦었어요', Math.abs(dt) <= 30 ? 'good' : '');
+    if (mine) timingTag((bb.hz > 0 ? '핫존! ' : bb.hz < 0 ? '콜드존 · ' : '') + (Math.abs(dt) <= 30 ? '완벽한 타이밍!' : dt < 0 ? '조금 빨랐어요' : '조금 늦었어요'), Math.abs(dt) <= 30 ? 'good' : '');
+    else if (bb.hz && !cfg.practice) timingTag(bb.hz > 0 ? '핫존으로 들어간 공' : '콜드존으로 들어간 공', bb.hz > 0 ? 'bad' : 'good');
     if (bb.foul) {
       const sx = bb.spray < 0 ? -1 : 1;
       S.ball = { kind: 'free', t0: now, from: at, vel: [sx * rnd(40, 90), rnd(-30, 30), rnd(25, 60)] };
@@ -696,6 +709,24 @@ const Game = (() => {
     const a = Field.zoneToScreen(-1, 1), b = Field.zoneToScreen(1, -1), w = b.x - a.x, h = b.y - a.y;
     ctx.save(); ctx.globalAlpha = alpha;
     ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(a.x, a.y, w, h);
+    // 지금 타자의 핫존(빨강)·콜드존(파랑)
+    if (!g.over) {
+      zonesOf(batter()).forEach((v, i) => {
+        if (!v) return;
+        // 잔디 위에서도 흙 위에서도 빨강·파랑으로 읽히게 짙게 칠한다
+        ctx.fillStyle = v > 0 ? 'rgba(255,62,46,.8)' : 'rgba(40,118,255,.8)';
+        ctx.fillRect(a.x + w * (i % 3) / 3, a.y + h * Math.floor(i / 3) / 3, w / 3, h / 3);
+      });
+      // 색 풀이는 존 바로 아래에 두 줄로 좁게 (양옆에 서는 타자를 건드리지 않게)
+      const fs = clamp(w * 0.12, 10, 13), lx = a.x + w / 2, ly = b.y + fs * 0.95;
+      ctx.font = `${fs}px Jua, 'Apple SD Gothic Neo', sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      [['핫존', '#ff6a55'], ['콜드존', '#4f95ff']].forEach(([t, col], i) => {
+        const tw = ctx.measureText(t).width, x0 = lx - (tw + fs * 1.1) / 2, y0 = ly + i * fs * 1.25;
+        ctx.fillStyle = col; ctx.fillRect(x0, y0 - fs * 0.36, fs * 0.72, fs * 0.72);
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,28,.75)'; ctx.strokeText(t, x0 + fs * 1.1, y0 + 0.5);
+        ctx.fillStyle = '#fff'; ctx.fillText(t, x0 + fs * 1.1, y0 + 0.5);
+      });
+    }
     ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = 1; i < 3; i++) { ctx.moveTo(a.x + w * i / 3, a.y); ctx.lineTo(a.x + w * i / 3, b.y); ctx.moveTo(a.x, a.y + h * i / 3); ctx.lineTo(b.x, a.y + h * i / 3); }

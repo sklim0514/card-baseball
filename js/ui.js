@@ -1,4 +1,4 @@
-// ui.js — 화면 흐름: 시작, 튜토리얼, 선수팩, 로비, 선수단, 리그, 결과
+// ui.js — 화면 흐름: 시작, 튜토리얼, 선수팩, 로비, 선수단, 상점, 리그, 결과
 'use strict';
 
 const UI = (() => {
@@ -65,6 +65,11 @@ const UI = (() => {
     ? c.pitches.map((k) => PITCH_TYPES[k].name).join(' · ')
     : ['장타형 타자', '수비형 타자', '주루형 타자'][c.s.indexOf(Math.max(...c.s))]);
 
+  // 핫존·콜드존 표: 스트라이크존 아홉 칸 (포수 쪽에서 본 모습). 빨강 = 핫존, 파랑 = 콜드존
+  function zoneHTML(card, cls = '') {
+    const z = zonesOf(card), n = (v) => z.filter((x) => x === v).length;
+    return `<span class="hz${cls ? ' ' + cls : ''}" role="img" aria-label="핫존 ${n(1)}칸, 콜드존 ${n(-1)}칸">${z.map((v) => `<i class="${v > 0 ? 'h' : v < 0 ? 'c' : ''}"></i>`).join('')}</span>`;
+  }
   // 선수 카드
   function cardEl(id, opts = {}) {
     const base = cardById(id), p = st.owned[id] ? Store.live(id) : base, team = myTeam() || TEAMS[0];
@@ -75,7 +80,7 @@ const UI = (() => {
     el.dataset.id = id;
     el.innerHTML = `
       <div class="card-top"><span class="card-grade">${GRADES[base.g].name}</span><span class="card-role">${base.kind === 'bat' ? '타자' : '투수'} · ${base.hand === 'L' ? '좌' : '우'}${base.kind === 'bat' ? '타' : '투'}</span></div>
-      <div class="card-art"><canvas width="300" height="240"></canvas><span class="card-no">${base.no}</span>${opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : ''}</div>
+      <div class="card-art"><canvas width="300" height="240"></canvas><span class="card-no">${base.no}</span>${base.kind === 'bat' ? zoneHTML(base) : ''}${opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : ''}</div>
       <div class="card-name">${esc(base.name)}</div>
       <ul class="card-stats">${names.map((n, i) => `<li><span>${n}</span><i><u style="width:${p.s[i]}%"></u></i><b>${p.s[i]}</b></li>`).join('')}</ul>
       <div class="card-tag">${esc(tagOf(base))}</div>`;
@@ -147,25 +152,34 @@ const UI = (() => {
 
   function tutPack() {
     const t = myTeam();
+    packScene({
+      kicker: '튜토리얼 2 / 5', title: '선수 10명 패키지를 뜯으세요', tone: t, en: 'PLAYER PACK', count: '선수 10명',
+      onOpen: () => { const ids = drawStarterPack(); Store.grantPack(ids); Store.save(true); return ids; },
+      then: tutReveal,
+    });
+  }
+  // 선수팩 뜯기 (튜토리얼과 상점이 함께 쓴다). o: { kicker, title, tone: 팩 색, en, count, onOpen: 뜯긴 순간 할 일, then: 그 뒤에 이어질 화면 }
+  function packScene(o) {
+    const t = myTeam(), c = o.tone;
     const strip = '<div class="strip"><span class="cut">✂</span><b>뜯는 곳</b><span class="arrows">▶ ▶ ▶</span></div>';
     tutHTML(`<div class="panel center duo duo-pack">
-      <p class="kicker">튜토리얼 2 / 5</p><h2>선수 10명 패키지를 뜯으세요</h2>
+      <p class="kicker">${esc(o.kicker)}</p><h2>${esc(o.title)}</h2>
       <p class="desc">팩 위쪽 <b>뜯는 곳</b>을 왼쪽에서 오른쪽으로 쭉 밀어 주세요.</p>
-      <div class="pack-stage"><div class="pack" id="pack" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
+      <div class="pack-stage"><div class="pack" id="pack" style="--c1:${c.c1};--c2:${c.c2};--c3:${c.c3}">
         <div class="pack-glow"></div>
         <div class="pack-peek"><i></i><i></i><i></i></div>
-        <div class="pack-body"><div class="pack-label">${emblemSVG(t, 70)}<strong>선수팩</strong><span>PLAYER PACK</span><em>선수 10명</em></div><div class="pack-crimp"></div></div>
+        <div class="pack-body"><div class="pack-label">${emblemSVG(t, 70)}<strong>선수팩</strong><span>${esc(o.en)}</span><em>${esc(o.count)}</em></div><div class="pack-crimp"></div></div>
         <div class="pack-top">${strip}</div>
         <div class="pack-top torn" aria-hidden="true">${strip}</div>
       </div></div>
       <button type="button" class="btn ghost" id="packAuto">눌러서 뜯기</button></div>`);
-    const pack = $('#pack');
+    const pack = $('#pack'), my = flow;
     let p = 0, drag = false, done = false;
     const open = () => {
       if (done) return; done = true; Sfx.rip();
       pack.classList.add('open'); $('#packAuto').disabled = true;
-      const ids = drawStarterPack(); Store.grantPack(ids); Store.save(true);
-      setTimeout(() => { if (current === 'scr-tut') tutReveal(ids); }, 1500);
+      const got = o.onOpen();
+      setTimeout(() => { if (my === flow) o.then(got); }, 1500);
     };
     const setP = (v) => {
       if (done || v <= p) return;
@@ -190,36 +204,39 @@ const UI = (() => {
     $('#packAuto').onclick = finish;
   }
 
-  function tutReveal(ids) {
-    const t = myTeam();
+  const tutReveal = (ids) => revealScene(ids.map((id) => ({ id })), { kicker: '튜토리얼 2 / 5', then: () => tutSummary(ids) });
+  // 카드를 한 장씩 뒤집어 보기. items: [{ id, … }], o: { kicker, note(item): 뒤집었을 때 덧붙일 말, then }
+  function revealScene(items, o) {
+    const t = myTeam(), n = items.length;
     let i = 0, flipped = false;
     tutHTML(`<div class="panel center duo duo-rv">
-      <p class="kicker">튜토리얼 2 / 5</p><h2>어떤 선수가 나올까요?</h2>
+      <p class="kicker">${esc(o.kicker)}</p><h2>어떤 선수가 나올까요?</h2>
       <div class="rv-stage" id="rvStage"><button type="button" class="flip" id="flip" aria-label="카드 뒤집기"><span class="flip-in">
         <span class="flip-back cardback" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">${emblemSVG(t, 84)}<b>선수팩</b></span>
         <span class="flip-front" id="rvFront"></span></span></button></div>
-      <p class="rv-hint"><span id="rvHint">카드를 눌러 뒤집으세요</span> <b id="rvCount">1 / ${ids.length}</b></p>
+      <p class="rv-hint"><span id="rvHint">카드를 눌러 뒤집으세요</span> <b id="rvCount">1 / ${n}</b></p>
       <div class="rv-tray" id="rvTray"></div>
       <button type="button" class="btn ghost" id="rvAll">모두 열기</button></div>`);
     const flip = $('#flip'), stage = $('#rvStage');
     const load = () => {
       flipped = false; flip.classList.remove('flipped'); stage.className = 'rv-stage';
-      const f = $('#rvFront'); f.innerHTML = ''; f.appendChild(cardEl(ids[i]));
-      $('#rvHint').textContent = '카드를 눌러 뒤집으세요'; $('#rvCount').textContent = `${i + 1} / ${ids.length}`;
+      const f = $('#rvFront'); f.innerHTML = ''; f.appendChild(cardEl(items[i].id));
+      $('#rvHint').textContent = '카드를 눌러 뒤집으세요'; $('#rvCount').textContent = `${i + 1} / ${n}`;
     };
     flip.onclick = () => {
-      const c = cardById(ids[i]);
+      const c = cardById(items[i].id);
       if (!flipped) {
         flipped = true; flip.classList.add('flipped'); stage.classList.add('glow-' + c.g);
         Sfx.flip(); Sfx.reveal(GRADES[c.g].rank);
-        $('#rvHint').textContent = i === ids.length - 1 ? '눌러서 마무리' : '눌러서 다음 카드';
+        const note = o.note ? o.note(items[i]) + ' · ' : '';
+        $('#rvHint').textContent = note + (i === n - 1 ? '눌러서 마무리' : '눌러서 다음 카드');
       } else {
         const th = document.createElement('i'); th.className = 'thumb g-' + c.g; th.textContent = c.name; $('#rvTray').appendChild(th);
         i++; Sfx.click();
-        if (i >= ids.length) tutSummary(ids); else load();
+        if (i >= n) o.then(); else load();
       }
     };
-    $('#rvAll').onclick = () => { Sfx.click(); tutSummary(ids); };
+    $('#rvAll').onclick = () => { Sfx.click(); o.then(); };
     load();
   }
   function tutSummary(ids) {
@@ -242,6 +259,7 @@ const UI = (() => {
         <div><dt>수비</dt><dd>상대 타구를 잡아 아웃으로 만들어요</dd></div>
         <div><dt>주력</dt><dd>내야 안타를 만들고 한 베이스 더 달려요</dd></div>
         <div><dt>구속 · 제구 · 변화</dt><dd>투수 공의 빠르기, 정확도, 변화구가 꺾이는 정도예요</dd></div>
+        <div><dt>핫존 · 콜드존</dt><dd>타자마다 잘 치는 곳(빨간 칸)과 못 치는 곳(파란 칸)이 달라요</dd></div>
       </dl>
       <ol class="lineup">${r.batters.map((b, i) => `<li><span class="ord">${i + 1}</span><b>${esc(b.name)}</b><em>${b.pos}</em><span class="nums">파워 ${b.s[0]} · 수비 ${b.s[1]} · 주력 ${b.s[2]}</span></li>`).join('')}
         <li class="pit"><span class="ord">P</span><b>${esc(r.pitcher.name)}</b><em>선발 투수</em><span class="nums">구속 ${r.pitcher.s[0]} · 제구 ${r.pitcher.s[1]} · 변화 ${r.pitcher.s[2]}</span></li></ol>
@@ -273,7 +291,7 @@ const UI = (() => {
   }
   function tutPitch() {
     practice('pitch', (p) => `<p class="kicker">튜토리얼 5 / 5 · 투구 연습</p>
-      <p>① 왼쪽에서 <b>구종</b>을 고르고 ② 화면을 <b>드래그</b>해 던질 곳을 정한 뒤 ③ <b>던지기</b> 버튼을 누르세요. 존 구석을 노리면 타자가 치기 어려워요.</p>
+      <p>① 왼쪽에서 <b>구종</b>을 고르고 ② 화면을 <b>드래그</b>해 던질 곳을 정한 뒤 ③ <b>던지기</b> 버튼을 누르세요. <b>파란 칸</b>(콜드존)을 노리면 타자가 치기 어려워요.</p>
       <p class="goal">공 던지기 <b>${Math.min(p.n, 3)} / 3</b></p>`, (p) => p.n >= 3, tutDone);
   }
   function tutDone() {
@@ -305,8 +323,8 @@ const UI = (() => {
       </section>
       <div class="menu">
         <button type="button" class="mcard primary" data-go="league"><b>리그 모드</b><span>${st.game ? '이어하기 · ' + esc(gameLine(st.game)) : `다음 경기 · ${next.h === st.team ? '홈' : '원정'} vs ${esc(opp.full)}`}</span></button>
-        <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 보기 · 코인으로 능력치 올리기</span></button>
-        <button type="button" class="mcard locked" data-act="shop" aria-disabled="true"><b>상점 <i class="lock" aria-hidden="true"></i></b><span>잠금 · 선수팩 판매 준비 중</span></button>
+        <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 보기 · 능력치 올리기 · 타순 바꾸기</span></button>
+        <button type="button" class="mcard" data-go="shop"><b>상점</b><span>코인으로 선수팩 사기 · 새 선수 영입</span></button>
       </div>`;
     // 대표 선수 3명
     const ids = Object.keys(st.owned).sort((a, b) => GRADES[cardById(b).g].rank - GRADES[cardById(a).g].rank).slice(0, 3);
@@ -320,50 +338,139 @@ const UI = (() => {
   }
 
   /* ---------- 선수단 ---------- */
+  const GRADE_KEYS = ['L', 'S', 'R', 'C'];
+  let rosterView = 'all';   // 'all' 한꺼번에 | 'grade' 등급별로 나눠서
   function roster(tab = 'mine') {
     show('scr-roster'); topbar('#rosterBar', { back: true, title: '선수단' });
-    const own = Object.keys(st.owned).length;
+    const owned = (c) => !!st.owned[c.id], mine = ALL_CARDS.filter(owned), byGrade = rosterView === 'grade';
+    const bench = mine.filter((c) => !st.lineup.includes(c.id) && c.id !== st.starter).sort((a, b) => GRADES[b.g].rank - GRADES[a.g].rank);
+    const roleOf = (id) => { const i = st.lineup.indexOf(id); return i >= 0 ? `${i + 1}번` : id === st.starter ? '선발' : '후보'; };
+    const mineEl = (c) => cardEl(c.id, { button: true, badge: roleOf(c.id) });
+    const anyEl = (c) => cardEl(c.id, owned(c) ? { button: true } : { cls: 'dim', badge: '미보유' });
     $('#roster').innerHTML = `
-      <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${tab === 'mine'}" data-tab="mine">내 선수 ${own}명</button>
-        <button type="button" role="tab" aria-selected="${tab === 'all'}" data-tab="all">전체 카드 ${own} / ${ALL_CARDS.length}</button></div>
-      <p class="hint">${tab === 'mine' ? '카드를 누르면 코인으로 능력치를 올리거나 타순을 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 선수팩은 상점이 열리면 살 수 있어요.'}</p>
-      <div class="cards" id="grid"></div>`;
-    const grid = $('#grid');
-    if (tab === 'mine') {
-      st.lineup.forEach((id, i) => grid.appendChild(cardEl(id, { button: true, badge: `${i + 1}번` })));
-      grid.appendChild(cardEl(st.starter, { button: true, badge: '선발' }));
+      <div class="rost-head">
+        <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${tab === 'mine'}" data-tab="mine">내 선수 ${mine.length}명</button>
+          <button type="button" role="tab" aria-selected="${tab === 'all'}" data-tab="all">전체 카드 ${mine.length} / ${ALL_CARDS.length}</button></div>
+        <div class="viewsw" role="group" aria-label="보기 방식"><span>보기</span>
+          <button type="button" aria-pressed="${!byGrade}" data-view="all">한꺼번에</button><button type="button" aria-pressed="${byGrade}" data-view="grade">등급별</button></div>
+      </div>
+      <p class="hint">${tab === 'mine' ? '카드를 누르면 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
+      <div class="rost-body" id="grid"></div>`;
+    const body = $('#grid');
+    // 제목이 붙은 카드 묶음
+    const group = (title, sub, cards, make, cls = '', empty = '') => {
+      const sec = document.createElement('section');
+      sec.className = 'gsec' + (cls ? ' ' + cls : '');
+      sec.innerHTML = `<h2 class="ghead"><b>${esc(title)}</b><span>${esc(sub)}</span></h2>${cards.length ? '<div class="cards"></div>' : `<p class="hint">${esc(empty)}</p>`}`;
+      cards.forEach((c) => $('.cards', sec).appendChild(make(c)));
+      body.appendChild(sec);
+    };
+    if (byGrade) {
+      GRADE_KEYS.forEach((k) => {
+        const all = ALL_CARDS.filter((c) => c.g === k), have = all.filter(owned);
+        if (tab === 'mine') group(GRADES[k].name, `${have.length}명`, have, mineEl, 'g-' + k, '아직 없어요. 상점에서 선수팩을 뜯어 보세요.');
+        else group(GRADES[k].name, `${have.length} / ${all.length}장`, all, anyEl, 'g-' + k);
+      });
+    } else if (tab === 'mine') {
+      group('선발 라인업', '타자 9명 · 투수 1명', [...st.lineup, st.starter].map(cardById), mineEl);
+      group('후보 선수', `${bench.length}명`, bench, mineEl, '', '후보 선수가 없어요. 상점에서 선수팩을 사면 늘어나요.');
     } else {
-      ALL_CARDS.forEach((c) => grid.appendChild(cardEl(c.id, st.owned[c.id] ? { button: true } : { cls: 'dim', badge: '미보유' })));
+      group('타자', `${BATTERS.filter(owned).length} / ${BATTERS.length}장`, BATTERS, anyEl);
+      group('투수', `${PITCHERS.filter(owned).length} / ${PITCHERS.length}장`, PITCHERS, anyEl);
     }
     $$('[data-tab]', $('#roster')).forEach((b) => { b.onclick = () => { Sfx.click(); roster(b.dataset.tab); }; });
-    grid.onclick = (e) => { const c = e.target.closest('button.card'); if (c) { Sfx.click(); detail(c.dataset.id, tab); } };
+    $$('[data-view]', $('#roster')).forEach((b) => { b.onclick = () => { Sfx.click(); rosterView = b.dataset.view; roster(tab); }; });
+    body.onclick = (e) => { const c = e.target.closest('button.card'); if (c) { Sfx.click(); detail(c.dataset.id, tab); } };
   }
   function detail(id, tab) {
-    const base = cardById(id), names = base.kind === 'bat' ? BAT_STATS : PIT_STATS;
-    modal('', (box, close) => {
+    const base = cardById(id), bat = base.kind === 'bat', names = bat ? BAT_STATS : PIT_STATS;
+    modal('', (box) => {
+      let picking = false;   // 후보 타자를 누구 자리에 넣을지 고르는 중
       const paint = () => {
         const p = Store.live(id), idx = st.lineup.indexOf(id);
-        box.innerHTML = `<div class="detail"><div class="detail-card"></div><div class="detail-side">
-          <h3>${esc(base.name)} <small>${GRADES[base.g].name}</small></h3>
-          <p class="have"><i class="coin"></i><b>${st.coins.toLocaleString('ko-KR')}</b> 코인 보유</p>
-          <ul class="ups">${names.map((n, i) => {
-            const cost = Store.upgradeCost(p.s[i]);
-            return `<li><span>${n}</span><b>${p.s[i]}</b>${p.s[i] >= 100 ? '<em>최대</em>' : `<button type="button" class="btn small" data-up="${i}" ${st.coins < cost ? 'disabled' : ''}>+1 <i class="coin"></i>${cost}</button>`}</li>`;
-          }).join('')}</ul>
-          ${idx >= 0 ? `<div class="order"><span>타순 <b>${idx + 1}번</b></span><button type="button" class="btn small ghost" data-ord="-1" ${idx === 0 ? 'disabled' : ''}>앞으로</button><button type="button" class="btn small ghost" data-ord="1" ${idx === 8 ? 'disabled' : ''}>뒤로</button></div>` : ''}
-          <button type="button" class="btn ghost" data-v="close">닫기</button></div></div>`;
+        const role = idx >= 0
+          ? `<div class="order"><span>타순 <b>${idx + 1}번</b></span><button type="button" class="btn small ghost" data-ord="-1" ${idx === 0 ? 'disabled' : ''}>앞으로</button><button type="button" class="btn small ghost" data-ord="1" ${idx === 8 ? 'disabled' : ''}>뒤로</button></div>`
+          : bat ? '<div class="order"><span>후보 선수</span><button type="button" class="btn small" data-pick="1">타순에 넣기</button></div>'
+            : id === st.starter ? '<div class="order"><span><b>선발 투수</b>로 나가요</span></div>'
+              : '<div class="order"><span>후보 투수</span><button type="button" class="btn small" data-starter="1">선발 투수로</button></div>';
+        const side = picking
+          ? `<p>누구 자리에 넣을까요? 그 선수는 후보가 돼요.</p>
+            <ol class="pick-list">${st.lineup.map((lid, i) => { const q = Store.live(lid); return `<li><button type="button" data-slot="${i}"><span class="ord">${i + 1}</span><b>${esc(q.name)}</b><em>파워 ${q.s[0]} · 수비 ${q.s[1]} · 주력 ${q.s[2]}</em></button></li>`; }).join('')}</ol>
+            <button type="button" class="btn ghost" data-pick="0">취소</button>`
+          : `<p class="have"><i class="coin"></i><b>${st.coins.toLocaleString('ko-KR')}</b> 코인 보유</p>
+            <ul class="ups">${names.map((n, i) => {
+              const cost = Store.upgradeCost(p.s[i]);
+              return `<li><span>${n}</span><b>${p.s[i]}</b>${p.s[i] >= 100 ? '<em>최대</em>' : `<button type="button" class="btn small" data-up="${i}" ${st.coins < cost ? 'disabled' : ''}>+1 <i class="coin"></i>${cost}</button>`}</li>`;
+            }).join('')}</ul>
+            ${bat ? `<div class="hzbox">${zoneHTML(base, 'big')}<p><b class="hot">빨간 칸 · 핫존</b> 여기로 오는 공은 잘 맞고 멀리 가요<br><b class="cold">파란 칸 · 콜드존</b> 여기로 오는 공은 잘 못 쳐요</p></div>` : ''}
+            ${role}
+            ${st.game ? '<p class="note">하던 경기에는 그때의 선수와 능력치 그대로 나가요. 바꾼 내용은 다음 경기부터예요.</p>' : ''}
+            <button type="button" class="btn ghost" data-v="close">닫기</button>`;
+        box.innerHTML = `<div class="detail${picking ? ' picking' : ''}"><div class="detail-card"></div><div class="detail-side">
+          <h3>${esc(base.name)} <small>${GRADES[base.g].name}</small></h3>${side}</div></div>`;
         $('.detail-card', box).appendChild(cardEl(id));
       };
       box.onclick = (e) => {
-        const up = e.target.closest('[data-up]'), ord = e.target.closest('[data-ord]');
+        const hit = (k) => e.target.closest(`[data-${k}]`);
+        const up = hit('up'), ord = hit('ord'), pk = hit('pick'), slot = hit('slot');
         if (up) { if (Store.upgrade(id, +up.dataset.up)) { Sfx.coin(); paint(); } else toast('코인이 부족해요'); }
         if (ord) {
           const i = st.lineup.indexOf(id), j = i + (+ord.dataset.ord);
           if (j >= 0 && j < 9) { [st.lineup[i], st.lineup[j]] = [st.lineup[j], st.lineup[i]]; Store.save(true); Sfx.click(); paint(); }
         }
+        if (pk) { picking = pk.dataset.pick === '1'; Sfx.click(); paint(); }
+        if (slot && Store.setLineup(+slot.dataset.slot, id)) { picking = false; Sfx.click(); paint(); toast(`${+slot.dataset.slot + 1}번 타순에 넣었어요`); }
+        if (hit('starter') && Store.setStarter(id)) { Sfx.click(); paint(); toast('선발 투수로 정했어요'); }
       };
       paint();
     }).then(() => { if (current === 'scr-roster') roster(tab); });
+  }
+
+  /* ---------- 상점 ---------- */
+  const won = (n) => Number(n).toLocaleString('ko-KR');
+  function shop() {
+    show('scr-shop'); topbar('#shopBar', { back: true, title: '상점' });
+    const own = Object.keys(st.owned).length;
+    $('#shop').innerHTML = `
+      <p class="hint">코인으로 선수팩을 사서 새 선수를 영입하세요. 지금까지 모은 카드는 ${own} / ${ALL_CARDS.length}장이에요.</p>
+      <div class="shop">${SHOP_PACKS.map((p) => {
+        const lack = p.price - st.coins;
+        return `<article class="spack" style="--c1:${p.c1};--c2:${p.c2};--c3:${p.c3}">
+          <div class="spack-art" aria-hidden="true"><i></i><b>선수팩</b><span>${esc(p.en)}</span></div>
+          <h2>${esc(p.name)}</h2>
+          <p class="spack-n">선수 ${p.n}명${p.min ? ` · <b>${GRADES[p.min].name} 이상 1명 보장</b>` : ''}</p>
+          <ul class="odds" aria-label="카드 한 장이 각 등급으로 나올 확률">${GRADE_KEYS.map((k) => `<li class="g-${k}"><span>${GRADES[k].name}</span><b>${p.odds[k]}%</b></li>`).join('')}</ul>
+          <button type="button" class="btn" data-buy="${p.key}" ${lack > 0 ? 'disabled' : ''}><i class="coin"></i>${won(p.price)}</button>
+          ${lack > 0 ? `<p class="spack-lack">${won(lack)} 코인이 더 필요해요</p>` : ''}
+        </article>`;
+      }).join('')}</div>
+      <p class="hint">이미 가진 선수가 나오면 코인으로 돌려받아요 (${GRADE_KEYS.map((k) => `${GRADES[k].name} ${DUP_COINS[k]}`).join(' · ')}). 코인은 리그 경기를 하면 모여요.</p>`;
+    $('#shop').onclick = (e) => { const b = e.target.closest('[data-buy]'); if (b && !b.disabled) buy(b.dataset.buy); };
+  }
+  async function buy(key) {
+    const p = SHOP_PACKS.find((x) => x.key === key), my = flow;
+    Sfx.click();
+    const v = await modal(`<h3>${esc(p.name)}을 살까요?</h3>
+      <p>선수 ${p.n}명이 들어 있어요. <i class="coin"></i>${won(p.price)} 코인을 쓰고, ${won(st.coins - p.price)} 코인이 남아요.</p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-v="no">아니요</button><button type="button" class="btn" data-v="yes">사기</button></div>`);
+    if (v !== 'yes' || my !== flow) return;
+    const got = Store.buyPack(key);   // 이때 코인을 내고 카드를 받는다. 뜯는 화면은 그 뒤의 연출
+    if (!got) { toast('코인이 부족해요'); return shop(); }
+    Sfx.coin();
+    packScene({ kicker: '상점', title: `${p.name}을 뜯으세요`, tone: p, en: p.en, count: `선수 ${p.n}명`, onOpen: () => got, then: shopReveal });
+  }
+  function shopReveal(got) {
+    revealScene(got, { kicker: '상점', note: (x) => (x.dup ? `이미 있는 선수 · 코인 +${x.back}` : '새 선수!'), then: () => shopSummary(got) });
+  }
+  function shopSummary(got) {
+    const fresh = got.filter((x) => !x.dup).length, dup = got.length - fresh, back = got.reduce((a, x) => a + x.back, 0);
+    tutHTML(`<div class="panel wide">
+      <p class="kicker">상점</p><h2>${fresh ? `새 선수 ${fresh}명이 합류했어요` : '이번에는 모두 이미 있는 선수였어요'}</h2>
+      <p class="desc">${fresh ? '새 선수는 <b>선수단</b>에서 카드를 눌러 타순에 넣거나 선발 투수로 정할 수 있어요. ' : ''}${dup ? `이미 있는 선수 ${dup}명은 <b>${won(back)} 코인</b>으로 돌려받았어요.` : ''}</p>
+      <div class="cards" id="sumGrid"></div>
+      <div class="panel-actions"><button type="button" class="btn ghost" data-go="roster">선수단으로</button><button type="button" class="btn big" data-go="shop">상점으로</button></div></div>`);
+    const grid = $('#sumGrid');
+    got.slice().reverse().forEach((x) => grid.appendChild(cardEl(x.id, { badge: x.dup ? `+${x.back} 코인` : '새 선수' })));
   }
 
   /* ---------- 리그 ---------- */
@@ -642,8 +749,7 @@ const UI = (() => {
     $('#gMenu').onclick = gameMenu;
     document.addEventListener('click', async (e) => {
       const go = e.target.closest('[data-go]'), act = e.target.closest('[data-act]');
-      if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, roster: () => roster('mine') })[go.dataset.go](); }
-      if (act && act.dataset.act === 'shop') toast('상점은 아직 잠겨 있어요');
+      if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, shop, roster: () => roster('mine') })[go.dataset.go](); }
       if (act && act.dataset.act === 'song') toggleSong();
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
       if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }

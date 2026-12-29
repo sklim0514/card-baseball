@@ -1,7 +1,7 @@
 // sw.js — 홈 화면 앱으로 깔았을 때 인터넷 없이도 실행되게, 게임 파일을 기기에 저장해 둔다
 'use strict';
 
-const CACHE = 'card-baseball-v5';
+const CACHE = 'card-baseball-v6';
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/style.css',
   'js/data.js', 'js/art.js', 'js/field.js', 'js/config.js', 'js/cloud.js', 'js/store.js', 'js/sound.js', 'js/game.js', 'js/ui.js',

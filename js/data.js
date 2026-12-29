@@ -102,17 +102,20 @@ const BATTERS = [
   { id: 'b01', name: '박상희', g: 'L', hand: 'R', no: 10, s: [97, 84, 80], look: { skin: 1, hair: 1, hc: 0, eyes: 1, brow: 1, mouth: 1, extra: 1 } },
   { id: 'b02', name: '김서진', g: 'L', hand: 'L', no: 7,  s: [88, 93, 95], look: { skin: 0, hair: 2, hc: 2, eyes: 4, brow: 0, mouth: 0, extra: 0 } },
   { id: 'b03', name: '배준서', g: 'L', hand: 'R', no: 52, s: [93, 90, 78], look: { skin: 2, hair: 0, hc: 0, eyes: 3, brow: 1, mouth: 2, extra: 3 } },
+  { id: 'b19', name: '국태윤', g: 'L', hand: 'L', no: 5,  s: [92, 91, 88], look: { skin: 0, hair: 4, hc: 4, eyes: 0, brow: 1, mouth: 1, extra: 0 } },
   // 초희귀
   { id: 'b04', name: '장건수', g: 'S', hand: 'R', no: 25, s: [90, 70, 62], look: { skin: 2, hair: 5, hc: 0, eyes: 1, brow: 2, mouth: 4, extra: 1 } },
   { id: 'b05', name: '박수지', g: 'S', hand: 'L', no: 3,  s: [74, 88, 91], look: { skin: 0, hair: 3, hc: 1, eyes: 4, brow: 0, mouth: 1, extra: 0 } },
   { id: 'b06', name: '임준서', g: 'S', hand: 'R', no: 16, s: [82, 81, 76], look: { skin: 1, hair: 2, hc: 0, eyes: 0, brow: 0, mouth: 0, extra: 2 } },
   { id: 'b07', name: '나이준', g: 'S', hand: 'L', no: 1,  s: [78, 76, 89], look: { skin: 1, hair: 1, hc: 3, eyes: 3, brow: 1, mouth: 2, extra: 0 } },
+  { id: 'b20', name: '도재윤', g: 'S', hand: 'R', no: 23, s: [85, 79, 73], look: { skin: 3, hair: 0, hc: 0, eyes: 3, brow: 2, mouth: 2, extra: 4 } },
   // 희귀
   { id: 'b08', name: '최도윤', g: 'R', hand: 'R', no: 44, s: [79, 62, 58] },
   { id: 'b09', name: '한지호', g: 'R', hand: 'R', no: 6,  s: [61, 80, 74] },
   { id: 'b10', name: '오민재', g: 'R', hand: 'L', no: 13, s: [70, 68, 70] },
   { id: 'b11', name: '서하람', g: 'R', hand: 'R', no: 9,  s: [58, 72, 84] },
   { id: 'b12', name: '윤태경', g: 'R', hand: 'R', no: 33, s: [74, 73, 55] },
+  { id: 'b21', name: '구민성', g: 'R', hand: 'L', no: 17, s: [66, 75, 68] },
   // 일반
   { id: 'b13', name: '강우진', g: 'C', hand: 'R', no: 50, s: [66, 50, 48] },
   { id: 'b14', name: '문시우', g: 'C', hand: 'L', no: 4,  s: [45, 66, 62] },
@@ -120,23 +123,27 @@ const BATTERS = [
   { id: 'b16', name: '홍예준', g: 'C', hand: 'R', no: 27, s: [58, 58, 50] },
   { id: 'b17', name: '신유찬', g: 'C', hand: 'L', no: 2,  s: [48, 52, 71] },
   { id: 'b18', name: '권하준', g: 'C', hand: 'R', no: 36, s: [55, 60, 54] },
+  { id: 'b22', name: '변지후', g: 'C', hand: 'R', no: 24, s: [60, 52, 56] },
 ];
 const PITCHERS = [
   // 레전드
   { id: 'p01', name: '류하늘', g: 'L', hand: 'R', no: 11, s: [97, 86, 88], pitches: ['FF', 'SL', 'FK', 'CU'], look: { skin: 1, hair: 4, hc: 0, eyes: 3, brow: 1, mouth: 2, extra: 0 } },
   { id: 'p02', name: '차민혁', g: 'L', hand: 'L', no: 21, s: [88, 95, 90], pitches: ['FF', 'CH', 'FC', 'CU'], look: { skin: 0, hair: 0, hc: 1, eyes: 0, brow: 0, mouth: 0, extra: 2 } },
   { id: 'p03', name: '서도현', g: 'L', hand: 'R', no: 99, s: [92, 84, 96], pitches: ['FT', 'SW', 'SP', 'CH'], look: { skin: 2, hair: 1, hc: 6, eyes: 1, brow: 2, mouth: 4, extra: 0 } },
+  { id: 'p19', name: '마선우', g: 'L', hand: 'L', no: 34, s: [94, 89, 88], pitches: ['FF', 'SV', 'FK', 'CH'], look: { skin: 1, hair: 2, hc: 5, eyes: 1, brow: 0, mouth: 0, extra: 0 } },
   // 초희귀
   { id: 'p04', name: '고은찬', g: 'S', hand: 'R', no: 19, s: [91, 72, 78], pitches: ['FF', 'SL', 'SP'] },
   { id: 'p05', name: '남궁빈', g: 'S', hand: 'L', no: 29, s: [80, 86, 82], pitches: ['FF', 'CU', 'CH', 'SI'] },
   { id: 'p06', name: '백시온', g: 'S', hand: 'R', no: 47, s: [76, 82, 90], pitches: ['SI', 'SL', 'CH'] },
   { id: 'p07', name: '진서우', g: 'S', hand: 'R', no: 18, s: [85, 80, 76], pitches: ['FF', 'FC', 'CU'] },
+  { id: 'p20', name: '여준혁', g: 'S', hand: 'R', no: 45, s: [88, 76, 80], pitches: ['FF', 'SW', 'FK'], look: { skin: 2, hair: 5, hc: 0, eyes: 2, brow: 1, mouth: 3, extra: 0 } },
   // 희귀
   { id: 'p08', name: '유건우', g: 'R', hand: 'R', no: 41, s: [84, 62, 66], pitches: ['FF', 'SL', 'FK'] },
   { id: 'p09', name: '표지안', g: 'R', hand: 'L', no: 15, s: [70, 78, 72], pitches: ['FF', 'SV', 'CH'] },
   { id: 'p10', name: '엄태오', g: 'R', hand: 'R', no: 31, s: [74, 70, 78], pitches: ['FT', 'CU', 'SP'] },
   { id: 'p11', name: '길서준', g: 'R', hand: 'R', no: 49, s: [66, 74, 80], pitches: ['FF', 'KN', 'CU'] },
   { id: 'p12', name: '방은호', g: 'R', hand: 'L', no: 28, s: [78, 66, 68], pitches: ['FF', 'FC', 'SL'] },
+  { id: 'p21', name: '석민준', g: 'R', hand: 'R', no: 20, s: [72, 76, 70], pitches: ['FT', 'SL', 'CH'] },
   // 일반
   { id: 'p13', name: '편도진', g: 'C', hand: 'R', no: 54, s: [72, 52, 50], pitches: ['FF', 'SL'] },
   { id: 'p14', name: '양로운', g: 'C', hand: 'R', no: 39, s: [60, 64, 56], pitches: ['FF', 'CU', 'CH'] },
@@ -144,6 +151,7 @@ const PITCHERS = [
   { id: 'p16', name: '탁승우', g: 'C', hand: 'R', no: 43, s: [68, 50, 58], pitches: ['FT', 'FK'] },
   { id: 'p17', name: '설하진', g: 'C', hand: 'R', no: 61, s: [56, 66, 62], pitches: ['SI', 'CU'] },
   { id: 'p18', name: '봉현서', g: 'C', hand: 'L', no: 65, s: [62, 56, 54], pitches: ['FF', 'CU'] },
+  { id: 'p22', name: '천유빈', g: 'C', hand: 'L', no: 59, s: [58, 62, 64], pitches: ['FF', 'SV'] },
 ];
 BATTERS.forEach((p) => { p.kind = 'bat'; });
 PITCHERS.forEach((p) => { p.kind = 'pit'; });
@@ -160,6 +168,32 @@ function lookOf(p) {
     eyes: Math.floor(r() * 5), brow: Math.floor(r() * 3), mouth: Math.floor(r() * 5),
     extra: r() < 0.45 ? 1 + Math.floor(r() * 4) : 0,
   };
+}
+
+/* ---------- 핫존 · 콜드존 ----------
+   스트라이크존을 3×3 아홉 칸으로 나눈다 (포수 쪽에서 본 모습: 0 = 왼쪽 위, 2 = 오른쪽 위, 8 = 오른쪽 아래).
+   타자마다 잘 치는 칸(핫존 1)과 못 치는 칸(콜드존 -1)이 정해져 있다. 선수 id로 만들어 언제나 같다.
+   좋아하는 자리 하나를 중심으로 핫존이 모이고, 거기서 먼 칸이 콜드존이 된다. 등급이 높을수록 핫존이 많고 콜드존이 적다 */
+const ZONE_PLAN = { 4: [4, 1], 3: [3, 2], 2: [2, 2], 1: [2, 3] };   // 등급 → [핫존 칸 수, 콜드존 칸 수]
+const zoneCache = new Map();
+function zonesOf(p) {
+  const key = p.id || p.name;
+  if (zoneCache.has(key)) return zoneCache.get(key);
+  const avg = (p.s[0] + p.s[1] + p.s[2]) / 3;
+  const tier = p.g ? GRADES[p.g].rank : avg >= 78 ? 4 : avg >= 66 ? 3 : avg >= 55 ? 2 : 1;
+  const [nHot, nCold] = ZONE_PLAN[tier], r = seeded(hashStr('zone:' + key));
+  const core = Math.floor(r() * 9), dist = (i) => Math.hypot(i % 3 - core % 3, Math.floor(i / 3) - Math.floor(core / 3));
+  const near = [...Array(9).keys()].map((i) => [i, i === core ? -9 : dist(i) + r() * 0.9]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+  const z = Array(9).fill(0);
+  near.slice(0, nHot).forEach((i) => { z[i] = 1; });
+  near.slice(nHot).map((i) => [i, -dist(i) + r() * 0.9]).sort((a, b) => a[1] - b[1]).slice(0, nCold).forEach((x) => { z[x[0]] = -1; });
+  zoneCache.set(key, z);
+  return z;
+}
+// 공이 지나간 자리(zx, zy: 존 가장자리가 ±1)가 몇 번째 칸인지. 존 밖이면 -1
+function zoneCell(zx, zy) {
+  if (Math.abs(zx) > 1.03 || Math.abs(zy) > 1.03) return -1;
+  return clamp(Math.floor((1 - zy) * 1.5), 0, 2) * 3 + clamp(Math.floor((zx + 1) * 1.5), 0, 2);
 }
 
 /* ---------- 상대 팀 명단 (카드와 겹치지 않는 가상 선수) ---------- */
@@ -222,4 +256,35 @@ function drawStarterPack() {
   const all = [...bats, pit];
   all.sort((a, b) => GRADES[a.g].rank - GRADES[b.g].rank || (a.kind === 'pit') - (b.kind === 'pit'));
   return all.map((c) => c.id);
+}
+
+/* ---------- 상점 선수팩 ----------
+   odds: 카드 한 장이 각 등급으로 나올 확률(%). min: 이 등급 이상이 한 장은 꼭 나온다. 이미 가진 선수가 나오면 DUP_COINS만큼 코인으로 돌려준다 */
+const DUP_COINS = { L: 400, S: 150, R: 60, C: 30 };
+const SHOP_PACKS = [
+  { key: 'basic',   name: '일반 선수팩',  en: 'BASIC PACK',   n: 3, price: 300,  odds: { L: 2,  S: 10, R: 33, C: 55 }, min: null, c1: '#7c8db5', c2: '#27304f', c3: '#e8eeff' },
+  { key: 'premium', name: '고급 선수팩',  en: 'PREMIUM PACK', n: 5, price: 800,  odds: { L: 5,  S: 18, R: 42, C: 35 }, min: 'R',  c1: '#4d8dff', c2: '#102a6e', c3: '#d6e6ff' },
+  { key: 'legend',  name: '레전드 선수팩', en: 'LEGEND PACK',  n: 5, price: 2000, odds: { L: 12, S: 30, R: 40, C: 18 }, min: 'S',  c1: '#ffc533', c2: '#8a4a00', c3: '#fff3c4' },
+];
+function drawShopPack(pack) {
+  const out = [], keys = ['L', 'S', 'R', 'C'];
+  const roll = (ok) => {
+    const ks = keys.filter(ok), total = ks.reduce((a, k) => a + pack.odds[k], 0);
+    let x = Math.random() * total;
+    for (const k of ks) { x -= pack.odds[k]; if (x <= 0) return k; }
+    return ks[ks.length - 1];
+  };
+  const need = pack.min ? GRADES[pack.min].rank : 0;
+  for (let i = 0; i < pack.n; i++) {
+    // 마지막 한 장: 아직 보장 등급이 안 나왔으면 그 등급 이상에서만 뽑는다
+    const force = need && i === pack.n - 1 && !out.some((c) => GRADES[c.g].rank >= need);
+    const gk = roll((k) => !force || GRADES[k].rank >= need);
+    const kind = Math.random() < 0.65 ? 'bat' : 'pit';   // 타자가 조금 더 자주 나온다 (타순은 아홉 자리, 선발 투수는 한 자리)
+    let pool = ALL_CARDS.filter((c) => c.g === gk && c.kind === kind && !out.includes(c));
+    if (!pool.length) pool = ALL_CARDS.filter((c) => c.g === gk && !out.includes(c));
+    if (!pool.length) pool = ALL_CARDS.filter((c) => !out.includes(c));
+    out.push(pick(pool));
+  }
+  out.sort((a, b) => GRADES[a.g].rank - GRADES[b.g].rank);   // 좋은 카드가 나중에 나오게
+  return out.map((c) => c.id);
 }

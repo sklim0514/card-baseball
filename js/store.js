@@ -270,9 +270,39 @@ const Store = (() => {
     state.lineup = [...top, ...rest];
     state.starter = ids.find((id) => cardById(id).kind === 'pit');
   }
+  // 상점: 코인을 내고 선수팩을 사서 바로 내 카드에 더한다 (뜯는 연출은 그 뒤의 일이라, 도중에 꺼도 산 카드는 남는다).
+  // 이미 가진 선수는 코인으로 돌려준다 → [{ id, dup, back }], 코인이 모자라면 null
+  function buyPack(key) {
+    const pack = SHOP_PACKS.find((p) => p.key === key);
+    if (!pack || state.coins < pack.price) return null;
+    state.coins -= pack.price;
+    const got = drawShopPack(pack).map((id) => {
+      if (state.owned[id]) { const back = DUP_COINS[cardById(id).g]; state.coins += back; return { id, dup: true, back }; }
+      state.owned[id] = { up: [0, 0, 0] };
+      return { id, dup: false, back: 0 };
+    });
+    save(true);
+    return got;
+  }
+  // 타순의 한 자리(0~8)에 내 타자를 넣는다. 이미 타순에 있던 타자면 두 자리를 맞바꾸고, 후보였으면 그 자리의 타자가 후보가 된다
+  function setLineup(slot, id) {
+    const c = cardById(id);
+    if (!c || c.kind !== 'bat' || !state.owned[id] || !(slot >= 0 && slot < state.lineup.length)) return false;
+    const from = state.lineup.indexOf(id);
+    if (from === slot) return false;
+    if (from >= 0) state.lineup[from] = state.lineup[slot];
+    state.lineup[slot] = id; save(true);
+    return true;
+  }
+  function setStarter(id) {
+    const c = cardById(id);
+    if (!c || c.kind !== 'pit' || !state.owned[id] || state.starter === id) return false;
+    state.starter = id; save(true);
+    return true;
+  }
 
   const api = {
-    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack,
+    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, buyPack, setLineup, setStarter,
     online, user: () => (online() ? Cloud.user() : null), ready: () => !online() || !!meta,
     signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick,
     aside: () => (online() && meta ? aside() : null), settleAside,
