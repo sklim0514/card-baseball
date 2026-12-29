@@ -368,7 +368,15 @@ const Game = (() => {
     Cast.event(name, Object.assign({
       inn: g.inn, half: g.half, outs: g.outs, b: g.b, s: g.s, bases: g.bases.map((v) => v != null), R: g.R.slice(), me: g.me, mine: meBat(),
       away: teamById(g.teams[0]), home: teamById(g.teams[1]), bt: batter(), pit: pitcher(), order: g.idx[g.half] + 1, pits: g.ros.map((r) => r.pitcher.name),
+      pc: g.pc[1 - g.half], memo: g.cm,
     }, x));
+  }
+  // 중계 자막 줄은 경기장 밖 맨 아래에 있다. 연습 때와 자막을 껐을 때는 치워서 경기장을 넓게 쓴다
+  function capBar() {
+    const el = $('#cap'); if (!el) return;
+    el.hidden = !!cfg.practice || !Cast.capOn;
+    $('#scr-game').classList.toggle('capped', !el.hidden);
+    if (active) resize();
   }
   const pitchInfo = (p) => ({ kmh: p.kmh, pname: p.name, fast: !!PITCH_TYPES[p.code].fast, hz: heat(batter(), p), zx: p.zx, zy: p.zy });
   const persist = () => { if (!cfg.practice && cfg.onSave) cfg.onSave(); };   // 바뀐 즉시 저장 (꺼도 이어하기)
@@ -612,7 +620,7 @@ const Game = (() => {
     const tk = token;
     S.marks = []; S.hist = [];
     g.hp = (g.hp || 0) + 1;   // 이번 공격에 나온 타자 수 (삼자범퇴를 알아보려고 센다)
-    const was = { team: teamById(g.teams[g.half]), pit: pitcher().name, pc: g.pc[1 - g.half], runs: g.line[g.half][g.inn - 1] || 0, three: g.hp === 3 && !g.hreach };
+    const was = { team: teamById(g.teams[g.half]), pit: pitcher().name, pc: g.pc[1 - g.half], runs: g.line[g.half][g.inn - 1] || 0, three: g.hp === 3 && !g.hreach, lob: g.bases.filter((v) => v != null).length };
     let r = paDone(), changed = false;
     if (r === 'change') { r = doChange(); changed = r !== 'over'; g.hp = 0; g.hreach = 0; }
     g.pend = false;
@@ -623,7 +631,7 @@ const Game = (() => {
       Sfx.songStop(0.8); S.songN = 0;
       hud();
       banner('공수교대', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700);
-      talk('change', { prevTeam: was.team, prevPit: was.pit, prevPc: was.pc, halfRuns: was.runs, three: was.three });
+      talk('change', { prevTeam: was.team, prevPit: was.pit, prevPc: was.pc, halfRuns: was.runs, three: was.three, lob: was.lob });
       await sleep(1800); if (tk !== token) return;
     }
     talk('batter', { lead: changed });
@@ -668,11 +676,13 @@ const Game = (() => {
         <rect class="${bs[2] != null ? 'on' : ''}" x="-25" y="-7" width="14" height="14" transform="rotate(45 -18 0)"/>
         <rect class="${bs[0] != null ? 'on' : ''}" x="11" y="-7" width="14" height="14" transform="rotate(45 18 0)"/>
       </g></svg></div></div>`;
-    const bt = batter(), pit = pitcher();
-    h += `<div class="sb-foot"><span>투수 <b>${esc(pit.name)}</b> · 투구수 ${g.pc[1 - g.half]}</span><span class="sb-spd">${esc(S.lastSpeed || '')}</span><span>${g.idx[g.half] + 1}번 타자 <b>${esc(bt.name)}</b></span></div>`;
+    const bt = batter(), pit = pitcher(), mine = meBat();
+    // 내 선수의 능력치: 보통은 경기장 왼쪽 위에 띄우고, 가로로 눕힌 휴대폰에서 자막 줄을 켰을 때는 이 줄에 적는다 (좁아진 경기장에서 타자의 헬멧에 닿지 않게)
+    const vsP = mine ? '' : `<span class="sb-vs"> · 구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}</span>`, vsB = mine ? `<span class="sb-vs"> · 파워 ${bt.s[0]} · 주력 ${bt.s[2]}</span>` : '';
+    h += `<div class="sb-foot"><span>투수 <b>${esc(pit.name)}</b>${vsP} · 투구수 ${g.pc[1 - g.half]}</span><span class="sb-spd">${esc(S.lastSpeed || '')}</span><span>${g.idx[g.half] + 1}번 타자 <b>${esc(bt.name)}</b>${vsB}</span></div>`;
     sb.innerHTML = h;
     // 조작 버튼
-    const mine = meBat(), act = $('#actBtn'), list = $('#pitchList');
+    const act = $('#actBtn'), list = $('#pitchList');
     act.textContent = mine ? '스윙' : '던지기';
     act.classList.toggle('throw', !mine);
     act.disabled = g.over || (!mine && S.phase !== 'idle');
@@ -972,8 +982,10 @@ const Game = (() => {
     cfg = opts; g = opts.state; token++; active = true;
     Cast.hush();
     if (g.hp == null) { g.hp = g.started ? 9 : 0; g.hreach = 0; }   // 예전에 저장한 경기는 이번 공격을 처음부터 세지 못했다
+    if (!g.cm && !opts.practice) g.cm = Cast.memo(!g.started);       // 중계가 경기 흐름을 말하려고 적어 두는 기록
     Sfx.crowd(true);
     cv = $('#cv'); ctx = cv.getContext('2d'); pad = 0;
+    capBar();
     resetScene(); hud(); resize(); bind();
     $('#hrText').classList.remove('show'); $('#banner').classList.remove('show');
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
@@ -982,7 +994,7 @@ const Game = (() => {
     if (g.pend) { hud(); endPA(); return; }
     if (!cfg.practice) {
       const fresh = !g.started;
-      if (fresh) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); talk('start'); S.hold = 4200; }
+      if (fresh) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); talk('start'); S.hold = Cast.on ? 6000 : 2500; }   // 중계의 첫인사가 끝난 뒤에 첫 공을 던진다
       else { banner('이어하기', `${halfName()} ${g.outs}아웃 · ${g.R[0]} : ${g.R[1]}`, 1500); talk('resume'); }
       talk('batter', { lead: fresh });
     }
@@ -997,5 +1009,5 @@ const Game = (() => {
     st.started = true; return st;
   }
 
-  return { start, stop, newState, practiceState, autoGame, resize, userRoster, get active() { return active; }, get state() { return g; }, get scene() { return S; } };
+  return { start, stop, newState, practiceState, autoGame, resize, userRoster, capBar, get active() { return active; }, get state() { return g; }, get scene() { return S; } };
 })();

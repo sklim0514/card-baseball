@@ -612,7 +612,26 @@ button.card:hover { transform: translateY(-4px); }
 /* 아주 낮은 가로 화면: 왼쪽 위 능력치 표시가 우타자의 헬멧에 닿지 않게 작게 올려 붙인다 */
 @media (max-height: 350px) and (orientation: landscape) { .vs { top: 3px; padding: 1px 8px; font-size: 12px; } .vs b { font-size: 13px; } .g-menu { top: 3px; padding: 1px 10px; font-size: 13px; } }
 
+/* 중계 자막: 경기장 밖(화면 맨 아래)의 띠라서 선수와 버튼을 가리지 않는다. 말이 없을 때도 자리를 지켜 경기장 크기가 흔들리지 않는다 */
+.cap { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; height: 58px; padding: 0 14px; background: #070b1a; border-top: 3px solid #1b2238; }
+.cap[hidden] { display: none; }
+.cap-who { flex: 0 0 auto; min-width: 3.6em; text-align: center; font-size: 13px; line-height: 1.2; padding: 3px 9px; border-radius: 999px; color: #10162f; background: var(--amber); }
+.cap.col .cap-who { background: #8fd0ff; }
+.cap.idle .cap-who { background: #1c2443; color: #7c88b8; }
+.cap-say { flex: 1 1 auto; min-width: 0; margin: 0; font-size: clamp(15px, 4.2vw, 19px); line-height: 1.3; color: #fff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; word-break: keep-all; }
+.cap.col .cap-say { color: #d3ecff; }
+.cap-say.in { animation: capin .22s ease-out; }
+@media (min-width: 700px) { .cap { justify-content: center; } .cap-say { flex: 0 1 auto; } }
+@media (max-height: 480px) and (orientation: landscape) { .cap { height: 30px; border-top-width: 2px; } .cap-who { font-size: 12px; padding: 1px 8px; } .cap-say { font-size: 15px; -webkit-line-clamp: 1; line-clamp: 1; } }
+/* 가로로 눕힌 휴대폰: 자막 줄만큼 경기장이 낮아져 왼쪽 위 능력치 표시가 우타자의 헬멧에 닿는다. 그 내용을 전광판 아랫줄로 옮긴다 */
+.sb-vs { display: none; }
+@media (max-height: 480px) and (orientation: landscape) {
+  #scr-game.capped .vs { display: none; } #scr-game.capped .sb-vs { display: inline; }
+  .song-chip { display: none; }   /* 이 높이에서는 응원가 제목이 타자의 얼굴 위에 뜬다. 노래는 그대로 나오고 제목만 숨긴다 */
+}
+
 /* ---------- 움직임 ---------- */
+@keyframes capin { from { opacity: .25; transform: translateY(4px); } }
 @keyframes pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.5); } 14% { opacity: 1; transform: translate(-50%, -50%) scale(1.12); } 24%, 74% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -62%) scale(1); } }
 @keyframes fade { 0% { opacity: 0; } 12%, 76% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes hr { 0% { opacity: 0; transform: scale(.3) rotate(-6deg); } 100% { opacity: 1; transform: scale(1) rotate(-2deg); } }
@@ -627,5 +646,6 @@ button.card:hover { transform: translateY(-4px); }
 @keyframes toast { from { opacity: 0; transform: translate(-50%, 12px); } }
 @media (prefers-reduced-motion: reduce) {
   .card::after, .strip .arrows, .rv-stage::before, .hr-text.show { animation-iteration-count: 1 !important; }
+  .cap-say.in { animation: none; }
   .flip-in, .mcard, button.card, .team { transition: none; }
 }
