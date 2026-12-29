@@ -362,6 +362,15 @@ const Game = (() => {
     clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
   const emit = (name, data) => { if (cfg.onEvent) cfg.onEvent(name, data); };
+  // 중계석에 지금 상황을 알린다 (연습 때는 중계가 없다)
+  function talk(name, x) {
+    if (cfg.practice) return;
+    Cast.event(name, Object.assign({
+      inn: g.inn, half: g.half, outs: g.outs, b: g.b, s: g.s, bases: g.bases.map((v) => v != null), R: g.R.slice(), me: g.me, mine: meBat(),
+      away: teamById(g.teams[0]), home: teamById(g.teams[1]), bt: batter(), pit: pitcher(), order: g.idx[g.half] + 1, pits: g.ros.map((r) => r.pitcher.name),
+    }, x));
+  }
+  const pitchInfo = (p) => ({ kmh: p.kmh, pname: p.name, fast: !!PITCH_TYPES[p.code].fast, hz: heat(batter(), p), zx: p.zx, zy: p.zy });
   const persist = () => { if (!cfg.practice && cfg.onSave) cfg.onSave(); };   // 바뀐 즉시 저장 (꺼도 이어하기)
 
   // 응원가: 새 타자가 들어설 때 공격 팀 응원석에서 시작한다. 한 곡이 끝나기 전에는 다시 틀지 않고, 응원가와 짧은 응원을 번갈아 한다
@@ -383,7 +392,8 @@ const Game = (() => {
     hud();
     persist();
     if (meBat()) {
-      await sleep(cfg.practice ? 1200 : 900);
+      const hold = S.hold || 0; S.hold = 0;   // 경기를 막 시작했을 때는 인사말이 끝나도록 조금 더 기다린다
+      await sleep((cfg.practice ? 1200 : 900) + hold);
       if (tk !== token || S.phase !== 'idle') return;
       beginPitch(cpuPitch());
     }
@@ -442,12 +452,14 @@ const Game = (() => {
     if (kind !== 'swinging') Sfx.pop();
     if (mine && S.swing) timingTag(outside(p.zx, p.zy) > 0.55 ? '공이 너무 멀어요' : S.swing.dt < 0 ? '너무 빨랐어요' : '너무 늦었어요', 'bad');
     else if (!mine && !cfg.practice && kind !== 'ball' && heat(batter(), p) < 0) timingTag('콜드존 공략!', 'good');
+    const info = pitchInfo(p), r0 = g.R[g.half];
     const end = countCall(kind);
-    if (end) g.pend = true;   // 타석이 끝났다는 표시 (중간에 꺼도 이어서 마무리)
+    if (end) { g.pend = true; if (end === 'BB') g.hreach = 1; }   // 타석이 끝났다는 표시 (중간에 꺼도 이어서 마무리)
     persist();
     callout(kind === 'ball' ? '볼' : kind === 'called' ? '스트라이크!' : '헛스윙!', kind === 'ball' ? 'ball' : 'strike');
     Sfx.call(); hud();
     emit('pitch', { kind, mine });
+    talk('pitch', Object.assign(info, { kind, end, scored: g.R[g.half] - r0 }));
     await sleep(950); if (tk !== token) return;
     if (end === 'BB') { callout('볼넷', 'ball'); if (mine) Sfx.cheer(0); hud(); await sleep(950); if (tk !== token) return; return endPA(); }
     if (end === 'K') { callout('삼진 아웃!', 'out'); Sfx.out(); if (mine) Sfx.groan(); else Sfx.cheer(g.outs >= 3 ? 2 : 1); hud(); await sleep(1050); if (tk !== token) return; return endPA(); }
@@ -467,15 +479,19 @@ const Game = (() => {
       S.ball = { kind: 'free', t0: now, from: at, vel: [sx * rnd(40, 90), rnd(-30, 30), rnd(25, 60)] };
       countCall('foul'); persist(); callout('파울', 'foul'); hud();
       emit('pitch', { kind: 'foul', mine });
+      talk('pitch', Object.assign(pitchInfo(p), { kind: 'foul', end: null, scored: 0 }));
       await sleep(900); if (tk !== token) return;
       return nextPitch();
     }
     const res = resolveBall(bb);
+    res.far = res.type === 'HR' || (res.kind !== 'ground' && Math.hypot(res.land[0], res.land[1]) > 250);
+    talk('contact', { res, far: res.far });   // 결과를 반영하기 전: 아직 타석에 있는 타자 이름으로 말한다
     applyRes(res); g.pend = true;   // 결과는 바로 반영하고, 화면에는 연출이 끝난 뒤 보여 준다
+    if (res.type !== 'OUT') g.hreach = 1;
     persist();
     emit('pitch', { kind: 'inplay', mine, res });
     // 멀리 뻗는 타구에는 관중이 먼저 술렁인다
-    if (mine && (res.type === 'HR' || (res.kind !== 'ground' && Math.hypot(res.land[0], res.land[1]) > 250))) { Sfx.rise(); S.cheer = 0.5; }
+    if (mine && res.far) { Sfx.rise(); S.cheer = 0.5; }
     S.play = buildPlay(res, now, at); S.camGoal = 1;
     S.ball = { kind: 'play' };
   }
@@ -552,8 +568,8 @@ const Game = (() => {
       const u = smooth(clamp((te - m.t0) / (m.t1 - m.t0), 0, 1));
       f.x = lerp(m.from[0], m.to[0], u); f.y = lerp(m.from[1], m.to[1], u); f.run = u < 1;
     });
-    if (P.hrAt >= 0 && te >= P.hrAt && !S.hr) {
-      S.hr = now; S.cheer = 1; $('#hrText').classList.add('show');
+    if (P.hrAt >= 0 && te >= P.hrAt && !P.hrShown) {   // 한 타구에 한 번만 (연출이 끝나며 S.hr 을 지운 뒤에 다시 터지지 않게)
+      P.hrShown = true; S.hr = now; S.cheer = 1; $('#hrText').classList.add('show'); talk('hr');
       if (meBat()) { Sfx.cheer(3); Sfx.fanfare(); } else { Sfx.groan(true); Sfx.cheer(1); }   // 상대 홈런이면 탄식, 원정 응원석만 환호
     }
     if (!P.done && te >= P.end) { P.done = true; finishPlay(P.res); }
@@ -572,6 +588,7 @@ const Game = (() => {
     const tk = token, mine = meBat();
     hud();
     const good = res.type === 'HIT' || res.type === 'HR' || (res.type === 'E');
+    talk('result', { res, far: res.far });
     if (res.type === 'HR') banner(res.text, res.sub, 2600);
     else {
       banner(res.text, res.sub, 1500);
@@ -594,8 +611,10 @@ const Game = (() => {
   async function endPA() {
     const tk = token;
     S.marks = []; S.hist = [];
+    g.hp = (g.hp || 0) + 1;   // 이번 공격에 나온 타자 수 (삼자범퇴를 알아보려고 센다)
+    const was = { team: teamById(g.teams[g.half]), pit: pitcher().name, pc: g.pc[1 - g.half], runs: g.line[g.half][g.inn - 1] || 0, three: g.hp === 3 && !g.hreach };
     let r = paDone(), changed = false;
-    if (r === 'change') { r = doChange(); changed = r !== 'over'; }
+    if (r === 'change') { r = doChange(); changed = r !== 'over'; g.hp = 0; g.hreach = 0; }
     g.pend = false;
     if (r === 'over') g.over = true;
     persist();
@@ -604,8 +623,10 @@ const Game = (() => {
       Sfx.songStop(0.8); S.songN = 0;
       hud();
       banner('공수교대', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700);
+      talk('change', { prevTeam: was.team, prevPit: was.pit, prevPc: was.pc, halfRuns: was.runs, three: was.three });
       await sleep(1800); if (tk !== token) return;
     }
+    talk('batter', { lead: changed });
     cheerSong();
     nextPitch();
   }
@@ -613,10 +634,11 @@ const Game = (() => {
     const tk = token;
     g.over = true; S.phase = 'over'; hud(); Sfx.songStop(1);
     banner('경기 종료', `${teamById(g.teams[0]).city} ${g.R[0]} : ${g.R[1]} ${teamById(g.teams[1]).city}`, 2200);
+    talk('end');
     const diff = g.R[g.me] - g.R[1 - g.me];
     if (diff > 0) { Sfx.cheer(3); S.cheer = 1; } else if (diff < 0) Sfx.groan(true); else Sfx.cheer(0);
     await sleep(2300); if (tk !== token) return;
-    const done = cfg.onEnd; stop();
+    const done = cfg.onEnd; stop(true);   // 끝인사는 결과 화면으로 넘어가서도 마저 한다
     if (done) done(g);
   }
 
@@ -948,6 +970,8 @@ const Game = (() => {
   /* opts: { state, practice: 'bat'|'pitch', onSave, onEnd, onEvent } */
   function start(opts) {
     cfg = opts; g = opts.state; token++; active = true;
+    Cast.hush();
+    if (g.hp == null) { g.hp = g.started ? 9 : 0; g.hreach = 0; }   // 예전에 저장한 경기는 이번 공격을 처음부터 세지 못했다
     Sfx.crowd(true);
     cv = $('#cv'); ctx = cv.getContext('2d'); pad = 0;
     resetScene(); hud(); resize(); bind();
@@ -957,13 +981,15 @@ const Game = (() => {
     if (g.over) { hud(); finish(); return; }
     if (g.pend) { hud(); endPA(); return; }
     if (!cfg.practice) {
-      if (!g.started) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); }
-      else banner('이어하기', `${halfName()} ${g.outs}아웃 · ${g.R[0]} : ${g.R[1]}`, 1500);
+      const fresh = !g.started;
+      if (fresh) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); talk('start'); S.hold = 4200; }
+      else { banner('이어하기', `${halfName()} ${g.outs}아웃 · ${g.R[0]} : ${g.R[1]}`, 1500); talk('resume'); }
+      talk('batter', { lead: fresh });
     }
     cheerSong();
     nextPitch();
   }
-  function stop() { active = false; token++; cancelAnimationFrame(raf); clearTimeout(bannerTimer); Sfx.crowd(false); Sfx.songStop(0.3); $('#songChip').classList.remove('show'); }
+  function stop(keepTalk) { active = false; token++; cancelAnimationFrame(raf); clearTimeout(bannerTimer); Sfx.crowd(false); Sfx.songStop(0.3); $('#songChip').classList.remove('show'); if (keepTalk !== true) Cast.hush(); }
   // 연습용 상태 (튜토리얼)
   function practiceState(myTeam, mode) {
     const opp = TEAMS.find((t) => t.id !== myTeam).id;

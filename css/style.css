@@ -286,6 +286,7 @@ button.card:hover { transform: translateY(-4px); }
 .hero h2 { font-family: var(--fd); font-weight: 400; font-size: clamp(32px, 7vw, 56px); line-height: 1.1; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, .3); }
 .song-btn { margin-top: 10px; background: rgba(10, 16, 38, .55); color: #fff; border: 2px solid rgba(255, 255, 255, .55); border-radius: 999px; padding: 5px 16px; font-size: 15px; cursor: pointer; }
 .song-btn:hover, .song-btn.on { background: #fff; color: #10162f; }
+.hero-btns { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .rec { font-size: 18px; color: #fff; } .rec b { font-family: var(--fl); font-weight: 900; font-size: 26px; margin-left: 6px; }
 #heroArt { flex: 1 1 260px; max-width: 440px; width: 100%; height: auto; display: block; margin-left: auto; }
 .menu { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 12px; }
@@ -305,10 +306,11 @@ button.card:hover { transform: translateY(-4px); }
   .hero h2 { font-size: clamp(24px, 4.4vw, 34px); }
   .rec { font-size: 15px; } .rec b { font-size: 21px; }
   .song-btn { margin-top: 0; padding: 3px 14px; font-size: 14px; }
+  .hero-btns { gap: 4px 8px; }
   #heroArt { flex: 1 1 0; min-height: 0; width: auto; max-width: 100%; align-self: flex-end; margin: 0; object-fit: contain; object-position: right bottom; }
   .menu { flex: 1 1 0; min-width: 0; grid-template-columns: 1fr; grid-auto-rows: 1fr; gap: 10px; }
   .mcard { justify-content: center; padding: 8px 16px; }
-  .mcard b { font-size: 22px; } .mcard span { font-size: 13px; }
+  .mcard b { font-size: 22px; } .mcard span { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 설명이 두 줄이 되면 카드가 화면 밖으로 밀린다 */
 }
 
 /* ---------- 선수단 / 리그 ---------- */
@@ -402,6 +404,13 @@ button.card:hover { transform: translateY(-4px); }
 .modal-box p { color: var(--dim); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 6px; }
 .modal-actions.col { flex-direction: column; align-items: stretch; }
+/* 중계 설정 */
+.cast-rows { display: flex; flex-direction: column; gap: 8px; }
+.cast-row { display: flex; align-items: center; gap: 8px; }
+.cast-row > b { flex: 0 0 5.2em; font-weight: 400; color: var(--dim); }
+.cast-row select { flex: 1 1 0; min-width: 0; font: inherit; color: var(--chalk); background: rgba(16, 23, 54, .8); border: 2px solid var(--line); border-radius: 10px; padding: 7px 8px; }
+.cast-row .btn { flex: 0 0 auto; }
+.cast-row .btn[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--amber); color: var(--amber); }
 /* ---------- 로그인·계정 ---------- */
 .auth, .nick-form { display: flex; flex-direction: column; gap: 10px; }
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: var(--night2); }

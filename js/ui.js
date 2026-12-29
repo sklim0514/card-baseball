@@ -318,13 +318,13 @@ const UI = (() => {
       <section class="hero" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
         <div class="hero-txt"><p class="kicker">시즌 ${st.league.season} · 현재 ${me.rank}위</p><h2>${esc(t.full)}</h2>
           <p class="rec"><b>${me.w}</b>승 <b>${me.l}</b>패 <b>${me.d}</b>무</p>
-          <button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button></div>
+          <div class="hero-btns"><button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button><button type="button" class="song-btn" data-act="cast">중계 설정</button></div></div>
         <canvas id="heroArt" width="560" height="270" aria-hidden="true"></canvas>
       </section>
       <div class="menu">
         <button type="button" class="mcard primary" data-go="league"><b>리그 모드</b><span>${st.game ? '이어하기 · ' + esc(gameLine(st.game)) : `다음 경기 · ${next.h === st.team ? '홈' : '원정'} vs ${esc(opp.full)}`}</span></button>
-        <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 보기 · 능력치 올리기 · 타순 바꾸기</span></button>
-        <button type="button" class="mcard" data-go="shop"><b>상점</b><span>코인으로 선수팩 사기 · 새 선수 영입</span></button>
+        <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 · 능력치 · 타순 바꾸기</span></button>
+        <button type="button" class="mcard" data-go="shop"><b>상점</b><span>선수팩 사기 · 새 선수 영입</span></button>
       </div>`;
     // 대표 선수 3명
     const ids = Object.keys(st.owned).sort((a, b) => GRADES[cardById(b).g].rank - GRADES[cardById(a).g].rank).slice(0, 3);
@@ -557,14 +557,47 @@ const UI = (() => {
       const v = await modal(`<h3>경기 메뉴</h3><p>경기는 공 하나마다 자동으로 저장돼요. 지금 나가도 이어서 할 수 있어요.</p>
         <div class="modal-actions col"><button type="button" class="btn" data-v="go">계속하기</button>
         <button type="button" class="btn ghost" data-v="sound">${st.sound ? '소리 끄기' : '소리 켜기'}</button>
+        <button type="button" class="btn ghost" data-v="cast">중계 설정</button>
         <button type="button" class="btn ghost" data-v="exit">로비로 나가기</button></div>`);
       if (v === 'sound') { toggleSound(); continue; }
+      if (v === 'cast') { await castPanel(); continue; }
       if (!gameOpts || current !== 'scr-game') return;   // 그 사이 서버 저장을 불러와 경기를 떠났다
       if (v === 'exit') { Store.save(true); gameOpts = null; return lobby(); }
       return Game.start(gameOpts);
     }
   }
-  function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
+  function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Cast.set(st.sound); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
+  /* ---------- 중계 설정: 켜고 끄기, 캐스터·해설위원 목소리 고르기 ---------- */
+  function castPanel() {
+    const opt = (v, cur, text) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(text)}</option>`;
+    const html = () => {
+      const c = Cast.info();
+      if (!c.supported) return `<h3>중계 설정</h3><p>이 브라우저는 글자를 소리로 읽는 기능이 없어서 중계 목소리를 낼 수 없어요.</p><div class="modal-actions"><button type="button" class="btn" data-v="ok">닫기</button></div>`;
+      const pickV = (key, auto) => `<select data-pref="${key}" aria-label="목소리">${opt('', c[key], auto ? `자동 (${auto})` : '자동')}${c.voices.map((v) => opt(v.name, c[key], v.label)).join('')}</select>`;
+      return `<h3>중계 설정</h3>
+        <p>캐스터와 해설위원이 경기를 말로 중계해요. 목소리는 이 기기에 들어 있는 한국어 음성을 쓰고, 남자 목소리가 있으면 그것부터 골라요.</p>
+        ${c.voices.length ? '' : '<p class="note">이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정의 글자 읽어주기(TTS)에서 한국어 음성을 받으면 여기에 나타나요.</p>'}
+        <div class="cast-rows">
+          <div class="cast-row"><b>중계</b><button type="button" class="btn ghost small" data-c="on" aria-pressed="${c.on}">${c.on ? '켜져 있어요' : '꺼져 있어요'}</button></div>
+          <div class="cast-row"><b>캐스터</b>${pickV('pbp', c.auto.pbp)}<button type="button" class="btn ghost small" data-c="pbp">들어보기</button></div>
+          <div class="cast-row"><b>해설위원</b>${pickV('col', c.auto.col)}<button type="button" class="btn ghost small" data-c="col">들어보기</button></div>
+          <div class="cast-row"><b>목소리 높이</b><select data-pref="tone" aria-label="목소리 높이">${opt('', c.tone, `자동 (${c.auto.tone === 'n' ? '그대로' : '낮게'})`)}${opt('n', c.tone, '그대로')}${opt('l', c.tone, '낮게')}${opt('x', c.tone, '더 낮게')}</select></div>
+        </div>
+        <p class="hint">남자 목소리가 없는 기기에서는 있는 목소리를 낮춰서 읽어요. 기기 설정에서 한국어 남자 음성을 받거나 고르면 더 자연스러워져요.</p>
+        <div class="modal-actions"><button type="button" class="btn" data-v="ok">닫기</button></div>`;
+    };
+    return modal(html(), (box) => {
+      const paint = () => { box.innerHTML = html(); };
+      box.onchange = (e) => { const s = e.target.closest('[data-pref]'); if (s) { Cast.setPref(s.dataset.pref, s.value); paint(); } };
+      box.onclick = (e) => {
+        const b = e.target.closest('[data-c]'); if (!b) return;
+        if (b.dataset.c === 'on') { Cast.setPref('on', !Cast.info().on); Sfx.click(); return paint(); }
+        Cast.unlock();
+        if (!Cast.demo(b.dataset.c)) return toast('소리가 꺼져 있어요. 먼저 소리를 켜 주세요');
+        setTimeout(() => { if (Cast.works === false && !$('#modal').hidden) toast('이 화면에서는 목소리가 나오지 않아요. 크롬이나 사파리에서 열어 주세요'); }, 700);
+      };
+    }).then((v) => { Cast.hush(); return v; });
+  }
   // 로비에서 우리 팀 응원가 미리 듣기
   let songTimer = 0;
   function songBtn(playing) { clearTimeout(songTimer); const b = $('.song-btn'); if (b) { b.textContent = playing ? '■ 응원가 멈추기' : '♪ 응원가 듣기'; b.classList.toggle('on', !!playing); } }
@@ -644,7 +677,7 @@ const UI = (() => {
   async function login() {
     const r = await authModal();
     if (!r) return false;
-    st = Store.state; Sfx.set(st.sound); titleNote();
+    st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
     toast(r === 'moved' ? '이 기기에서 하던 게임을 계정으로 옮겼어요' : r === 'server' ? '저장된 게임을 불러왔어요' : `${who()} 감독님, 환영해요`);
     return true;
   }
@@ -659,7 +692,7 @@ const UI = (() => {
       <div class="modal-actions col"><button type="button" class="btn ghost" data-v="account">계정의 게임으로</button>
         <button type="button" class="btn ghost" data-v="device">이 기기의 게임으로</button></div>`, null, { sticky: true });
     if (!v) return;   // 고르지 않고 닫혔으면 다음에 다시 묻는다
-    if (Store.settleAside(v === 'device')) { st = Store.state; Sfx.set(st.sound); titleNote(); toast('이 기기의 게임을 계정으로 옮겼어요'); }
+    if (Store.settleAside(v === 'device')) { st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote(); toast('이 기기의 게임을 계정으로 옮겼어요'); }
   }
   // 닉네임이 아직 없을 때 (정해야 넘어간다)
   function nickModal() {
@@ -710,7 +743,7 @@ const UI = (() => {
       if (v !== 'yes') return;
       await Store.signOut(true);
     }
-    st = Store.state; Sfx.set(st.sound); show('scr-title'); titleNote(); toast('로그아웃했어요');
+    st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); show('scr-title'); titleNote(); toast('로그아웃했어요');
   }
   async function askReset() {
     const v = await modal(`<h3>처음부터 다시 할까요?</h3><p>지금까지 모은 선수 카드, 코인, 리그 기록이 모두 지워져요. 되돌릴 수 없어요.</p>
@@ -737,7 +770,7 @@ const UI = (() => {
             // 로그인은 돼 있는데 이 기기에 사본이 없다 → 서버에서 가져와야 시작할 수 있다
             toast('저장된 게임을 불러오는 중이에요');
             try { await Store.attach(); } catch (e) { toast(authMsg(e)); return; }
-            st = Store.state; Sfx.set(st.sound); titleNote();
+            st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
           }
           await pickGame();
           if (!st.nick) { await nickModal(); titleNote(); }
@@ -751,12 +784,15 @@ const UI = (() => {
       const go = e.target.closest('[data-go]'), act = e.target.closest('[data-act]');
       if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, shop, roster: () => roster('mine') })[go.dataset.go](); }
       if (act && act.dataset.act === 'song') toggleSong();
+      if (act && act.dataset.act === 'cast') { Sfx.unlock(); Sfx.click(); castPanel(); }
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
       if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }
       if (e.target.id === 'btnReset') askReset();
     });
+    // 첫 터치에 목소리를 깨워 둔다 (그래야 경기 중에 스스로 말할 수 있는 기기가 있다)
+    ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => Cast.unlock(), { capture: true, passive: true }));
     document.addEventListener('visibilitychange', () => {
-      Sfx.pause(document.hidden); if (document.hidden) songBtn(false); if (document.hidden && Game.active) gameMenu();
+      Sfx.pause(document.hidden); Cast.pause(document.hidden); if (document.hidden) songBtn(false); if (document.hidden && Game.active) gameMenu();
       // 서버 저장: 화면이 가려질 때 바로 올리고, 돌아오면 다른 기기에서 더 진행했는지 확인한다
       if (document.hidden) Store.flush(); else Store.refresh();
     });
@@ -766,18 +802,18 @@ const UI = (() => {
     window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (current !== 'scr-game') drawBg(); }, 120); });
   }
   function boot(hot) {
-    st = Store.load(); Sfx.set(st.sound);
+    st = Store.load(); Sfx.set(st.sound); Cast.set(st.sound);
     wire(); drawTitleArt(); drawBg(); titleNote();
     // 로그인 계정: 다른 기기에서 저장한 게임이 서버에 있으면 그것으로 바꾼다
     Store.onServer = () => {
-      st = Store.state; Sfx.set(st.sound); titleNote();
+      st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
       if (current === 'scr-title') return;
       leaveGame(); enter(); toast('다른 기기에서 저장한 게임을 불러왔어요');
     };
     Store.onSignedOut = () => { leaveGame(); st = Store.state; show('scr-title'); titleNote(); toast('다시 로그인해 주세요'); };
     Store.refresh(true);
     Store.initCloud(() => !Game.active, () => {
-      st = Store.state; Sfx.set(st.sound); titleNote();
+      st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
       if (current !== 'scr-title') enter();
       toast('저장해 둔 게임을 불러왔어요');
     });

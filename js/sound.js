@@ -1,4 +1,4 @@
-// sound.js — 효과음, 관중 소리, 응원가 (녹음 파일 없이 모두 직접 합성)
+// sound.js — 효과음, 관중 소리, 응원가 (녹음 파일 없이 모두 직접 합성. 중계 목소리는 cast.js)
 'use strict';
 
 const Sfx = (() => {
@@ -9,7 +9,7 @@ const Sfx = (() => {
     if (!on || hidden) return null;
     try {
       if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
-      if (ac.state === 'suspended') ac.resume();
+      if (ac.state !== 'running') ac.resume();
       return ac;
     } catch (e) { return null; }
   }
@@ -93,16 +93,23 @@ const Sfx = (() => {
     return hallBuf;
   }
   // 관중 소리가 모이는 곳: 울림을 섞고, 한꺼번에 커지면 살짝 눌러 준다
-  let bus = null;
+  const POST = 0.48, DUCK = 0.42;
+  let bus = null, busOut = null, ducked = false;
   function crowdBus(a) {
     if (!bus) {
       bus = a.createGain();
       const comp = a.createDynamicsCompressor(), rv = a.createConvolver(), wet = a.createGain(), post = a.createGain();
       comp.threshold.value = -22; comp.knee.value = 18; comp.ratio.value = 3; comp.attack.value = 0.03; comp.release.value = 0.45;
-      rv.buffer = hall(a); wet.gain.value = 0.55; post.gain.value = 0.48;
+      rv.buffer = hall(a); wet.gain.value = 0.55; post.gain.value = POST * (ducked ? DUCK : 1);
       bus.connect(comp); bus.connect(rv).connect(wet).connect(comp); comp.connect(post).connect(mix(a));
+      busOut = post;
     }
     return bus;
+  }
+  // 중계가 말하는 동안에는 관중 소리와 응원가를 낮춰서 말이 또렷하게 들리게 한다 (타격음 같은 효과음은 그대로)
+  function duck(v) {
+    ducked = !!v;
+    try { if (busOut && ac) busOut.gain.setTargetAtTime(POST * (ducked ? DUCK : 1), ac.currentTime, ducked ? 0.08 : 0.3); } catch (e) { /* 무시 */ }
   }
 
   /* ----- 짧은 소리 ----- */
@@ -449,6 +456,7 @@ const Sfx = (() => {
     // 화면이 가려지면 조용히, 돌아오면 다시
     pause(v) { hidden = !!v; if (hidden) { bedStop(); songStop(0.1); } mute(hidden); if (!hidden) bedWant(); },
     unlock() { ctx(); },
+    duck,
     ready() { return prep(); },
     click() { tone(660, 880, 0.07, 'triangle', 0.08); },
     tear() { noise(0.09, 0.16, 3200, 0.6); },
