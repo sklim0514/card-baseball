@@ -289,7 +289,7 @@ button.card:hover { transform: translateY(-4px); }
 .hero-btns { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .rec { font-size: 18px; color: #fff; } .rec b { font-family: var(--fl); font-weight: 900; font-size: 26px; margin-left: 6px; }
 #heroArt { flex: 1 1 260px; max-width: 440px; width: 100%; height: auto; display: block; margin-left: auto; }
-.menu { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 12px; }
+.menu { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 12px; }
 .mcard { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 18px 20px; border-radius: 18px; background: var(--panel); border: 2px solid var(--line); cursor: pointer; transition: transform .12s; }
 .mcard:hover { transform: translateY(-3px); }
 .mcard b { font-family: var(--fd); font-weight: 400; font-size: 28px; line-height: 1.15; }
@@ -308,8 +308,9 @@ button.card:hover { transform: translateY(-4px); }
   .song-btn { margin-top: 0; padding: 3px 14px; font-size: 14px; }
   .hero-btns { gap: 4px 8px; }
   #heroArt { flex: 1 1 0; min-height: 0; width: auto; max-width: 100%; align-self: flex-end; margin: 0; object-fit: contain; object-position: right bottom; }
-  .menu { flex: 1 1 0; min-width: 0; grid-template-columns: 1fr; grid-auto-rows: 1fr; gap: 10px; }
-  .mcard { justify-content: center; padding: 8px 16px; }
+  .menu { flex: 1 1 0; min-width: 0; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1.25fr 1fr; gap: 10px; }   /* 리그 모드는 위에 크게, 나머지 셋은 아래에 나란히 */
+  .mcard { justify-content: center; padding: 8px 12px; min-width: 0; }
+  .mcard.primary { grid-column: 1 / -1; }
   .mcard b { font-size: 22px; } .mcard span { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 설명이 두 줄이 되면 카드가 화면 밖으로 밀린다 */
 }
 
@@ -338,6 +339,20 @@ button.card:hover { transform: translateY(-4px); }
 .rank tr.me td { background: rgba(255, 180, 31, .14); color: #fff; }
 .rank tr.me td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
 .linescore .tot { color: var(--amber); }
+/* 기록 표: 옆으로 밀어 볼 때 선수(팀) 이름은 왼쪽에 붙어 있다 */
+.stat-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
+.stat-head .sec { margin-bottom: 0; }
+.stat th, .stat td { padding-left: 9px; padding-right: 9px; }
+.stat th.l, .stat td.l { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+.stat tr.me td.l { background: linear-gradient(rgba(255, 180, 31, .14), rgba(255, 180, 31, .14)), var(--panel); }
+.stat .tm small { color: var(--dim); margin-left: 2px; }
+.stat td.key { color: var(--amber); }
+.stat tr.unq td { color: var(--dim); } .stat tr.unq td.l, .stat tr.unq td.key { color: inherit; }
+.stat th.sortable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.stat th[aria-sort] { color: var(--amber); text-decoration: none; }
+.stat th[aria-sort="descending"]::after { content: ' ▼'; font-size: 10px; } .stat th[aria-sort="ascending"]::after { content: ' ▲'; font-size: 10px; }
+.stat.box th, .stat.box td { padding: 6px 7px; font-size: 14px; }
+.season { color: var(--dim); font-size: 14px; } .season b { color: var(--amber); font-weight: 400; }
 .nextgame { background: var(--panel); border: 2px solid var(--line); border-radius: 22px; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .matchup { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 4vw, 30px); width: 100%; }
 .mt { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1 1 0; text-align: center; }
@@ -627,6 +642,8 @@ button.card:hover { transform: translateY(-4px); }
 @media (max-height: 480px) and (orientation: landscape) { .cap { height: 30px; border-top-width: 2px; } .cap-who { font-size: 12px; padding: 1px 8px; } .cap-say { font-size: 15px; -webkit-line-clamp: 1; line-clamp: 1; } }
 /* 가로로 눕힌 휴대폰: 자막 줄만큼 경기장이 낮아져 왼쪽 위 능력치 표시가 우타자의 헬멧에 닿는다. 그 내용을 전광판 아랫줄로 옮긴다 */
 .sb-vs { display: none; }
+/* 가로로 눕힌 작은 휴대폰: 아랫줄에 방어율·타율까지 적어도 한 줄에 들어가게 글자를 조금 줄인다 (두 줄이 되면 경기장이 그만큼 좁아진다) */
+@media (max-width: 660px) and (orientation: landscape) { .sb-foot { font-size: 11.5px; gap: 0 10px; } }
 @media (max-height: 480px) and (orientation: landscape) {
   #scr-game.capped .vs { display: none; } #scr-game.capped .sb-vs { display: inline; }
   .song-chip { display: none; }   /* 이 높이에서는 응원가 제목이 타자의 얼굴 위에 뜬다. 노래는 그대로 나오고 제목만 숨긴다 */

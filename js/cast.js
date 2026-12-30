@@ -15,6 +15,7 @@ const Cast = (() => {
   let sound = true, hidden = false, unlocked = false, touched = false;
   let voices = [], cur = null, q = [], gap = 0, seq = 0, lastCol = 0, quiet = 0, works = null;
   let capFn = null, capT = 0, live = null, idleT = 0, idleN = 0, tap = null, spy = null;
+  let wantHold = 0, chatEnd = 0, topics = {};   // 주고받기: 경기가 기다려 주었으면 하는 시간(ms) · 지금 주고받는 말이 끝날 때 · 이번 경기에서 이미 꺼낸 이야깃거리
   const missed = [];   // 목소리 파일이 없어서 건너뛴 조각 (확인용)
   const said = [];   // 방금 한 말 몇 개 (확인용)
 
@@ -107,6 +108,8 @@ const Cast = (() => {
     }
     try { if (synth) synth.cancel(); } catch (e) { /* 무시 */ }
   }
+  // 방어율은 "3점" "45." 두 조각으로 읽지만, 글로는 3.45 로 적는다 (자막과 기기 목소리용)
+  const eraText = (t) => t.replace(/(\d)점 (\d\d)\./g, '$1.$2.');
   /* ----- 자막: 긴 말은 한꺼번에 띄우지 않고, 말하는 데 맞춰 토막토막 보여 준다 (방송 자막처럼) ----- */
   const CAP_MAX = 25;   // 한 번에 보여 줄 글자 수: 가로 화면의 한 줄, 세로 화면의 두 줄에 들어가는 만큼
   // 조각들을 쉼표·마침표에서 끊어 토막으로 묶는다. 토막마다 { text 글, seg·frac 몇 번째 조각의 어디(0~1)에서 시작하는지, c0 전체 글에서 몇 번째 글자인지 }
@@ -129,7 +132,7 @@ const Cast = (() => {
         groups.push(g = next);
       });
     });
-    return groups.map((x) => ({ text: x.map((y) => y.text).join(' '), seg: x[0].seg, frac: x[0].frac, c0: x[0].c0 }));
+    return groups.map((x) => ({ text: eraText(x.map((y) => y.text).join(' ')), seg: x[0].seg, frac: x[0].frac, c0: x[0].c0 }));
   }
   // AI 음성: 조각을 차례로 이어서 튼다. 쉼표로 끝난 조각 뒤는 짧게, 문장이 끝난 조각 뒤는 조금 길게 쉰다
   // mark(조각마다 시작 시각, 길이): 자막이 목소리를 따라가도록 알려 준다 (지금부터 몇 초 뒤인지. 목소리 파일이 없는 조각은 길이 0)
@@ -175,8 +178,11 @@ const Cast = (() => {
       if (!cur || cur.id !== id) return;
       const c = cur; clearTimeout(c.wd); clearTimeout(c.dk); cur = null;
       if (c.srcs) c.srcs.forEach((x) => { x.onended = null; try { x.stop(); } catch (e) { /* 무시 */ } });   // 소리 장치가 멈췄다 풀릴 때 지난 말이 뒤늦게 나오지 않게
-      // 이어서 할 말(묻고 답하기·받아 주기)은 더 급한 말이 없을 때만 바로 잇고, 때를 놓치면 버린다
-      if (it.tail && !q.some((x) => x.pri > it.tail.pri)) q.unshift(Object.assign({}, it.tail, { until: Date.now() + 700 }));
+      // 이어서 할 말(묻고 답하기·주고받기)은 급한 말(삼진·타구·득점, 3 이상)이 기다리지 않으면 바로 잇는다: 물었으면 답을 듣고, 다음 타자 소개는 그 뒤에 한다.
+      // 경기가 잠잠할 때 꺼낸 이야기(0)와 짧게 받아 주는 말은 다른 말이 기다리면 그만둔다
+      // 이을 때는 줄을 서지 않고 곧바로 말한다 (기다리던 타자 소개가 답보다 먼저 나오면 안 된다)
+      const next = it.tail && !q.some((x) => x.pri > (it.tail.pri >= 1 ? 2 : it.tail.pri)) ? it.tail : null;
+      if (next && !hidden && !gap && (next.force ? soundOn() : ok())) return speak(next);
       pump();
     };
     // 자막 토막: 첫 토막은 바로 띄우고, 다음 토막은 말이 거기에 이를 때 띄운다 (앞으로만 넘어간다)
@@ -232,7 +238,7 @@ const Cast = (() => {
   function make(role, parts, o = {}) {
     const segs = flat(parts);
     if (spy && segs.length) spy(role, segs);
-    const it = { role, segs, text: segs.join(' '), pri: o.pri == null ? 1 : o.pri, until: Date.now() + (o.ttl || 1500), hot: !!o.hot, force: !!o.force };
+    const it = { role, segs, text: eraText(segs.join(' ')), pri: o.pri == null ? 1 : o.pri, until: Date.now() + (o.ttl || 1500), hot: !!o.hot, force: !!o.force };
     if (o.tail) { const t = make(o.tail[0], o.tail[1], Object.assign({ pri: it.pri }, o.tail[2])); if (t.segs.length) it.tail = t; }
     return it;
   }
@@ -243,6 +249,8 @@ const Cast = (() => {
     if (!segs.length) return;
     clearTimeout(idleT);
     if (o.cut) {
+      if (lastCol > Date.now()) lastCol = Date.now() - 6000;   // 주고받던 말이 끊겼다: 해설위원은 방금 일어난 일을 바로 말할 수 있다
+      chatEnd = 0;
       q = q.filter((x) => x.pri >= it.pri);
       if (cur && cur.pri < it.pri) {
         const old = cur;
@@ -268,15 +276,40 @@ const Cast = (() => {
   }
   // 해설위원의 한마디: 너무 자주 끼어들지 않게 간격을 둔다
   // o.ask: 가끔 캐스터가 먼저 묻고("어떻게 보셨습니까?") 해설위원이 답한다. 해설이 끝나면 캐스터가 가끔 받아 준다("네.")
+  // o.more: [캐스터가 받아서 잇는 말, 해설위원의 답] — 가끔 한 번 더 주고받는다 (다음 타자 소개는 그 뒤로 밀린다)
   function color(text, prob = 1, o = {}) {
-    if (tap) return say('col', text);
+    if (tap) { say('col', text); if (o.more) { say('pbp', o.more[0]); say('col', o.more[1]); } return; }
     const now = Date.now();
     if (!text || Math.random() > prob || now - lastCol < (o.gap == null ? 9000 : o.gap)) return;
     lastCol = now;
-    const opt = Object.assign({ pri: 1, ttl: 2400 }, o);
-    if (Math.random() < 0.22) opt.tail = ['pbp', P('ack', ACK), { pri: 0 }];
-    if (o.ask && Math.random() < 0.3) return say('pbp', P('ask', ASK), { pri: opt.pri, ttl: opt.ttl, tail: ['col', text, opt] });
+    const opt = Object.assign({ pri: 1, ttl: 2400 }, o), r = Math.random();
+    delete opt.more; delete opt.ask; delete opt.gap;
+    let ms = 600 + flat(text).join(' ').length * 120;
+    if (o.more && r < 0.55) {
+      ms += 600 + flat(o.more).join(' ').length * 120;
+      opt.pri = Math.max(opt.pri, 2);
+      opt.tail = ['pbp', o.more[0], { pri: opt.pri, tail: ['col', o.more[1], { pri: opt.pri }] }];
+      lastCol = now + ms; wantHold = Math.max(wantHold, 6500);
+    } else if (r < 0.3) opt.tail = ['pbp', P('ack', ACK), { pri: 0 }];
+    const ask = o.ask && Math.random() < 0.4;
+    if (ask || opt.pri >= 2) chatEnd = Math.max(chatEnd, now) + ms + (ask ? 2200 : 0);   // 묻고 답하는 동안과 급이 높은 해설 동안에는 다음 타자 소개가 기다린다
+    if (ask) return say('pbp', P('ask', ASK), { pri: opt.pri, ttl: opt.ttl, tail: ['col', text, opt] });
     say('col', text, opt);
+  }
+  /* 주고받기(티키타카): 캐스터와 해설위원이 차례로 말을 잇는다. turns: [[역할, 조각들], …] (빈 차례는 건너뛴다)
+     o: { pri, ttl 첫 말이 차례를 기다릴 수 있는 시간, hold 다음 공을 던지기 전에 경기가 기다려 줄 가장 긴 시간(ms) }
+     더 급한 말(삼진·타구)이 나오면 거기서 끊기고, 같은 급의 말(다음 타자 소개)은 이 이야기가 끝난 뒤에 나온다 */
+  function chat(turns, o = {}) {
+    const list = turns.filter((t) => t && flat(t[1]).length);
+    if (tap) { list.forEach((t) => say(t[0], t[1])); return true; }
+    if (!list.length) return false;
+    const pri = o.pri == null ? 1 : o.pri, now = Date.now(), ms = list.reduce((n, t) => n + 300 + flat(t[1]).join(' ').length * 120, 0);
+    let tail = null;
+    for (let i = list.length - 1; i >= 1; i--) tail = [list[i][0], list[i][1], tail ? { pri, tail } : { pri }];
+    lastCol = now + ms; chatEnd = Math.max(chatEnd, now) + ms;   // 주고받는 동안에는 다른 해설이 끼어들지 않는다
+    wantHold = Math.max(wantHold, Math.min(o.hold == null ? 10000 : o.hold, ms + 3000));   // 앞에 타자 소개가 있을 수 있어서 3초를 더 본다
+    say(list[0][0], list[0][1], Object.assign({ pri, ttl: o.ttl || 2600 }, tail ? { tail } : {}));
+    return true;
   }
 
   /* ----- 말 만들기 ----- */
@@ -304,6 +337,8 @@ const Cast = (() => {
      · 볼카운트: 볼 먼저("원 볼 투 스트라이크", "투 앤 투"). 매번 읽지 않고 초구·투 스트라이크·쓰리 볼·풀카운트 때 주로 읽는다
      · 점수: 난 직후와 이닝이 끝날 때 말한다 ("3회초가 끝났습니다. 2 대 1.")
      · 해설위원: "~거든요 · ~죠 · ~네요 · ~어요" 말투, 캐스터가 묻고("어떻게 보셨습니까?") 받아 준다("네.", "그렇군요.")
+     · 기록: 타자가 처음 나올 때 시즌 기록("시즌 타율, 3할 2푼 1리. 5홈런."), 그다음부터는 오늘 기록("오늘 3타수 1안타."). 투수는 승패와 방어율.
+       캐스터가 숫자를 읽으면 해설위원이 그 숫자의 뜻을 풀어 주고, 캐스터가 다시 묻는 식으로 주고받는다 (chat)
      특정 캐스터·해설위원의 이름난 말버릇(유행어)은 쓰지 않는다. */
   const BALLS = ['노 볼', '원 볼', '투 볼', '쓰리 볼'], STRIKES = ['노 스트라이크', '원 스트라이크', '투 스트라이크'], OUTS = ['노 아웃', '원 아웃', '투 아웃'], SA = ['무사', '1사', '2사'];
   const NUM = ['', '한', '두', '세', '네', '다섯'], ORD = ['', '첫', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열', '열한', '열두'];
@@ -335,7 +370,10 @@ const Cast = (() => {
     HR: '앞선 타석에 홈런이 있습니다.', GO: '앞선 타석에서는 땅볼로 물러났습니다.', FO: '앞선 타석에서는 뜬공으로 물러났습니다.', DP: '앞선 타석에서는 병살타가 나왔습니다.', SF: '앞선 타석에 희생플라이가 있습니다.', E: '앞선 타석에서는 상대 실책으로 나갔습니다.',
   };
   const PAN = ['오늘 첫 타석입니다.', '오늘 두 번째 타석입니다.', '오늘 세 번째 타석입니다.', '오늘 네 번째 타석입니다.', '오늘 다섯 번째 타석입니다.'];
-  const ASK = ['어떻게 보셨습니까?', '지금 장면, 어떻게 보셨어요?'], ACK = ['네.', '그렇군요.', '그렇습니다.'];   // 캐스터가 해설위원에게 묻는 말, 받아 주는 말
+  const ASK = ['어떻게 보셨습니까?', '지금 장면, 어떻게 보셨어요?', '위원님은 어떻게 보셨습니까?'], ACK = ['네.', '그렇군요.', '그렇습니다.', '네, 맞습니다.', '말씀 듣고 보니 그렇네요.'];   // 캐스터가 해설위원에게 묻는 말, 받아 주는 말
+  // 시즌 기록을 읽을 때 쓰는 말
+  const MAX_HR = 20, MAX_RBI = 30, MAX_WL = 16, MAX_RA = 15;
+  const SEASON = ['시즌 타율은,', '시즌 성적,', '시즌 첫 안타를 노립니다.', '시즌 타율은 아직 1할이 안 됩니다.', '시즌 타율이 무려 10할입니다.', '올 시즌 타율은,', '이 선수의 시즌 타율,'];
   const AFTER = ['동점이 됩니다.', '이제 한 점 차입니다.', '동점입니다.'];
   const ONCE = ['오늘 두 번째 홈런!', '끝내기!', '경기를 끝냅니다!', '선취점!', '역전!', '동점!', '균형이 깨집니다.', '한 점을 더합니다.', '점수 차를 벌립니다.', '승부는 원점으로 돌아갑니다.',
     '그 사이 3루 주자가 들어옵니다.', '경기 종료.', '무승부입니다.'];
@@ -369,6 +407,15 @@ const Cast = (() => {
     hitsToday: (h) => `오늘 벌써 안타가 ${NUM[Math.min(h, 5)]} 개입니다.`,
     strong: (w) => `${w} 공에 강한 타자입니다.`, weak: (w) => `${w} 공에 약점이 있어요.`, attackAt: (w) => `${w} 공으로 승부해야 합니다.`,
     pitchGood: (pn) => `${j(pn, '이', '가')} 좋았습니다.`, pitchBest: (pn) => `결정구 ${pn}, 완벽했어요.`,
+    // 시즌 기록. 타율 0.321 → "3할 2푼" + "1리." (리가 없으면 "3할 2푼.") · 방어율 3.45 → "방어율 3점" + "45."
+    hp: (h, p) => (p ? `${h}할 ${p}푼` : `${h}할`), hpX: (h, p) => (p ? `${h}할 ${p}푼.` : `${h}할.`), ri: (r) => `${r}리.`,
+    eraP: (i) => `방어율 ${i}점`, eraI: (i) => `${i}점`, eraD: (n) => `${n < 10 ? '0' : ''}${n}.`,
+    hrN: (n) => `${n}홈런.`, rbiN: (n) => `${n}타점.`, hrNth: (n) => `시즌 ${n}호 홈런입니다.`,
+    winN: (n) => (n ? `${n}승` : '승리 없이'), lossN: (n) => (n ? `${n}패,` : '무패,'),
+    thru: (n) => `오늘 ${n}회까지`, ra: (n) => (n ? `${n}실점.` : '무실점.'),
+    teamC: (t) => `${t.nick},`, tAvg: (t) => `${t.nick}의 팀 타율,`, tEra: (t) => `${t.nick}의 팀 방어율,`,
+    rankNow: (n) => `현재 리그 ${n}위입니다.`, rankIs: (n) => `리그 ${n}위입니다.`,
+    cBat: (t) => `타격은 ${t.nick} 쪽이 조금 앞서 있네요.`,
   };
   // 수비수 이름이 들어가는 조각. fdef(이름, 나올 수 있는 수비수들, 글)
   const F = {}, FSET = [];
@@ -418,6 +465,18 @@ const Cast = (() => {
     for (let ab = 1; ab <= MAX_AB; ab++) for (let h = 0; h <= ab; h++) pbp.push(S.avg(ab, h));
     FSET.forEach(([set, fn]) => set.forEach((f) => pbp.push(fn(f))));
     for (let h = 2; h <= 5; h++) col.push(S.hitsToday(h));
+    for (let h = 1; h <= 9; h++) for (let p = 0; p <= 9; p++) pbp.push(S.hp(h, p), S.hpX(h, p));
+    for (let r = 1; r <= 9; r++) pbp.push(S.ri(r));
+    for (let i = 0; i <= 9; i++) pbp.push(S.eraP(i), S.eraI(i));
+    for (let n = 0; n <= 99; n++) pbp.push(S.eraD(n));
+    for (let n = 1; n <= MAX_HR; n++) pbp.push(S.hrN(n), S.hrNth(n));
+    for (let n = 1; n <= MAX_RBI; n++) pbp.push(S.rbiN(n));
+    for (let n = 0; n <= MAX_WL; n++) pbp.push(S.winN(n), S.lossN(n));
+    for (let n = 2; n <= 8; n++) pbp.push(S.thru(n));
+    for (let n = 0; n <= MAX_RA; n++) pbp.push(S.ra(n));
+    for (let n = 1; n <= TEAMS.length; n++) pbp.push(S.rankNow(n), S.rankIs(n));
+    TEAMS.forEach((t) => { pbp.push(S.teamC(t), S.tAvg(t), S.tEra(t)); col.push(S.cBat(t)); });
+    pbp.push(...SEASON);
     WHERE.forEach((w) => col.push(S.strong(w), S.weak(w), S.attackAt(w)));
     return { pbp, col };
   }
@@ -525,6 +584,166 @@ const Cast = (() => {
     if (!t.pa) return d.inn <= 4 && Math.random() < 0.3 ? PAN[0] : '';   // 1회에는 모두 첫 타석이라 가끔만 말한다
     return P('stat', [t.ab >= 1 && t.ab <= MAX_AB && S.avg(t.ab, t.h), LAST[t.last], t.pa < PAN.length && PAN[t.pa]]);
   }
+  /* ----- 시즌 기록 이야기 (기록은 game.js 가 stats.js 에서 읽어 넘겨준다: d.sbat 타자 · d.spit 투수 · d.tpit 오늘의 투수 · d.season 팀 기록과 순위) ----- */
+  const DEMO_BAT = { ab: 40, h: 12, hr: 3, rbi: 9, avg: 0.3 }, DEMO_PIT = { w: 2, l: 1, outs: 81, r: 9, era: 3.45 };   // 목소리 파일을 만들 때 넣어 보는 값
+  // 타율을 읽는 조각: 0.321 → ['3할 2푼', '1리.'] · 0.320 → ['3할 2푼.'] (1할이 안 되거나 10할이면 null)
+  function avgSegs(avg) {
+    const n = Math.round(avg * 1000), h = Math.floor(n / 100), p = Math.floor(n / 10) % 10, r = n % 10;
+    if (!(h >= 1 && h <= 9)) return null;
+    return r ? [S.hp(h, p), S.ri(r)] : [S.hpX(h, p)];
+  }
+  // 방어율을 읽는 조각: 3.45 → ['방어율 3점', '45.'] (lead 가 없으면 ['3점', '45.']. 10점이 넘으면 null)
+  function eraSegs(era, lead) {
+    const n = Math.round(era * 100), i = Math.floor(n / 100);
+    if (!(i >= 0 && i <= 9)) return null;
+    return [lead ? S.eraP(i) : S.eraI(i), S.eraD(n % 100)];
+  }
+  const haveBat = (s) => !!s && s.ab >= 3 && s.avg != null;                                   // 말할 만큼 타수가 쌓였다
+  const havePit = (s) => !!s && s.outs >= 9 && s.era != null && !!eraSegs(s.era, true);       // 3이닝 넘게 던졌다
+  // 캐스터가 읽는 타자의 시즌 기록: "시즌 타율, 3할 2푼 1리. 5홈런."
+  function seasonLine(s) {
+    const n = Math.round(s.avg * 1000), r = Math.random();
+    if (!s.h) return SEASON[2];
+    if (n < 100) return SEASON[3];
+    if (n > 999) return SEASON[4];
+    return [P('savg', [SEASON[0], SEASON[5], SEASON[6]]), avgSegs(s.avg), r < 0.3 && s.hr >= 1 && s.hr <= MAX_HR && S.hrN(s.hr), r >= 0.3 && r < 0.55 && s.rbi >= 2 && s.rbi <= MAX_RBI && S.rbiN(s.rbi)];
+  }
+  // 그 타율을 두고 해설위원이 하는 말
+  const batTalk = (s) => C('sb', [
+    on(s.avg >= 0.35) && '타격감이 정말 좋은 선수죠.', on(s.avg >= 0.35) && '요즘 제일 무서운 타자예요.', on(s.avg >= 0.35) && '어떤 공이든 쳐 낼 수 있는 타자거든요.',
+    on(s.avg >= 0.3 && s.avg < 0.35) && '3할 타자답게 꾸준하거든요.', on(s.avg >= 0.3 && s.avg < 0.35) && '컨택 능력이 좋은 타자예요.', on(s.avg >= 0.3 && s.avg < 0.35) && '쉽게 아웃되는 타자가 아니죠.',
+    on(s.avg >= 0.25 && s.avg < 0.3) && '평균은 해 주는 타자예요.', on(s.avg >= 0.25 && s.avg < 0.3) && '기복은 좀 있지만요, 방심하면 안 됩니다.',
+    on(s.avg < 0.25) && '요즘 타격감이 좀 떨어져 있어요.', on(s.avg < 0.25) && '타율은 낮지만요, 이럴 때가 더 무섭거든요.', on(s.avg < 0.25) && '오늘 반등의 계기를 만들어야죠.',
+    on(s.hr >= 3) && '장타력은 리그에서도 손꼽히죠.', on(s.hr >= 3) && '걸리면 넘어가는 타자거든요.',
+  ]);
+  // 캐스터가 읽는 투수의 시즌 기록: "시즌 성적, 3승 2패, 방어율 3.45."
+  const pitLine = (s) => [SEASON[1], s.w + s.l > 0 && s.w <= MAX_WL && s.l <= MAX_WL && [S.winN(s.w), S.lossN(s.l)], eraSegs(s.era, true)];
+  const pitTalk = (s) => C('sp', [
+    on(s.era < 3) && '리그 정상급 투수죠. 쉽게 공략하기 어려워요.', on(s.era < 3) && '올 시즌 정말 좋은 공을 던지고 있어요.',
+    on(s.era >= 3 && s.era < 4.5) && '안정감이 있는 투수예요.', on(s.era >= 3 && s.era < 4.5) && '제구가 되는 날에는 치기 어려운 투수죠.',
+    on(s.era >= 4.5) && '기록은 좀 아쉽지만요, 구위는 좋은 투수거든요.', on(s.era >= 4.5) && '올 시즌은 기복이 좀 있어요. 초반이 중요합니다.',
+  ]);
+  const ackTurn = () => ['pbp', P('ack', ACK)];
+  // 경기 전 이야기: 순위 · 팀 타율 · 선발 투수 가운데 하나를 놓고 주고받는다 (기록이 아직 없으면 볼거리를 묻는다)
+  function openTalk(d) {
+    const se = d.season || {}, rows = se.rows || {}, rank = se.rank || {}, a = d.away, h = d.home, ra = rows[a.id], rh = rows[h.id], sp = d.spits || [], pn = d.pits || [], all = !!tap, pool = [];
+    const bye = () => ['pbp', P('opz', ['네, 함께 지켜보시죠.', '알겠습니다. 이제 경기 시작합니다.', '네, 기대가 됩니다.'])];
+    if (all || (rank[a.id] && rank[h.id])) pool.push(() => [
+      ['pbp', [P('oprk0', ['먼저 순위부터 보겠습니다.', '두 팀의 순위입니다.']), S.teamC(a), S.rankNow(rank[a.id] || 1), S.teamC(h), S.rankNow(rank[h.id] || 2)]],
+      ['col', C('oprk', ['순위 싸움이 치열하거든요. 한 경기 한 경기가 중요해요.', '순위는 순위일 뿐이죠. 오늘 경기는 해 봐야 압니다.', '두 팀 모두 오늘은 꼭 잡고 싶을 거예요.'])], bye()]);
+    const xa = ra && ra.g && ra.bat.avg != null ? avgSegs(ra.bat.avg) : null, xh = rh && rh.g && rh.bat.avg != null ? avgSegs(rh.bat.avg) : null;
+    if (all || (xa && xh)) pool.push(() => {
+      const da = ra ? ra.bat.avg : 0, dh = rh ? rh.bat.avg : 0, top = Math.abs(da - dh) < 0.008 ? null : da > dh ? a : h, even = '타격은 두 팀이 비슷해요. 오늘은 마운드에서 승부가 갈리겠네요.';
+      return [['pbp', ['양 팀의 타격 기록을 보겠습니다.', S.tAvg(a), xa || avgSegs(0.3), S.tAvg(h), xh || avgSegs(0.3)]], ['col', all ? [S.cBat(a), even] : top ? S.cBat(top) : even], bye()];
+    });
+    if (all || (havePit(sp[0]) && havePit(sp[1]) && pn.length === 2)) pool.push(() => [
+      ['pbp', ['오늘의 선발 투수입니다.', S.teamC(a), S.name(pn[0] || d.pit.name), eraSegs((sp[0] || DEMO_PIT).era, true), S.teamC(h), S.name(pn[1] || d.pit.name), eraSegs((sp[1] || DEMO_PIT).era, true)]],
+      ['col', C('opsp', ['기록은 기록일 뿐이고요, 오늘 컨디션이 더 중요하죠.', '두 투수 모두 초반을 어떻게 넘기느냐가 관건이에요.', '선발이 길게 던져 주는 팀이 유리할 겁니다.'])], bye()]);
+    const plain = () => [
+      ['pbp', P('opq', ['위원님, 오늘 경기는 어떤 점을 눈여겨보면 좋을까요?', '오늘 경기, 어떻게 전망하십니까?'])],
+      ['col', C('opa', ['아무래도 선취점이죠. 초반 분위기를 잡는 팀이 유리합니다.', '선발 투수가 얼마나 길게 던져 주느냐가 관건이에요.', '중심 타선 앞에 주자를 모으는 게 중요하겠죠.'])], bye()];
+    if (all) { pool.concat(plain).forEach((f) => chat(f())); return []; }
+    return (pool.length && Math.random() < 0.85 ? pick(pool) : plain)();
+  }
+  // 1회에 마운드에 오른 선발 투수 이야기
+  function pitIntro(d) {
+    const s = d.spit, have = havePit(s), all = !!tap, pit = d.pit, out = [];
+    if (all || have) out.push([['pbp', pitLine(have ? s : DEMO_PIT)], ['col', pitTalk(have ? s : DEMO_PIT)], ['pbp', P('spz', ['오늘은 어떤 투구를 보여 줄까요.', '오늘 투구를 지켜보겠습니다.', '네.'])]]);
+    if (all || !have) out.push([['pbp', P('spq', ['위원님, 이 투수는 어떤 투수입니까?', '오늘 선발 투수, 어떻게 보십니까?'])],
+      ['col', C('spa', [on(pit.s[0] >= 85) && '빠른 공이 정말 좋은 투수예요. 힘으로 누르는 유형이죠.', on(pit.s[1] >= 85) && '제구가 좋은 투수거든요. 볼넷을 잘 안 줘요.', on(pit.s[2] >= 85) && '변화구가 주무기예요. 타자들이 타이밍 잡기가 어렵죠.',
+        '초반에 제구가 잡히느냐가 중요한 투수예요.', '맞혀 잡는 유형이라서요, 수비의 도움이 필요합니다.'])], ackTurn()]);
+    if (all) { out.forEach((t) => chat(t)); return null; }
+    return out[0];
+  }
+  // 이 타자를 어떻게 상대할지 묻고 답한다
+  function howTurns(d) {
+    const cold = where(d.bt, -1);
+    return [['pbp', P('howq', ['투수는 어떻게 승부해야 할까요?', '이 타자, 어떻게 상대해야 합니까?'])],
+      ['col', C('how', [on(cold) && S.attackAt(cold || '가운데'), '유인구를 섞어서 타이밍을 뺏어야 됩니다.', '초구부터 스트라이크를 잡고 들어가야 해요.', '낮은 공으로 땅볼을 유도해야죠.'])]];
+  }
+  // 이닝을 시작할 때(또는 경기가 잠잠할 때 idle) 주고받는 이야기: 오늘의 투수 · 팀 타율 · 팀 방어율 · 순위 · 경기 흐름. 같은 이야기는 한 경기에 한 번만 꺼낸다
+  function innTalk(d, idle) {
+    const se = d.season || {}, rows = se.rows || {}, rank = se.rank || {}, bat = atBat(d), fld = d.half ? d.away : d.home, all = !!tap, pool = [];
+    const rb = rows[bat.id], rf = rows[fld.id], tp = d.tpit, [a, h] = d.R, diff = Math.abs(a - h), behind = d.half ? a - h : h - a, pc = d.pc || 0;
+    const add = (key, w, when, fn) => { if (all || (when && !topics[key])) pool.push({ key, w, fn }); };
+    const n = tp ? tp.outs / 3 : 0, r = tp ? tp.r : 0;
+    add('pit' + d.half + Math.floor(d.inn / 3), 3, !idle && tp && n >= 2 && n <= 8 && Number.isInteger(n) && r <= MAX_RA, () => [
+      ['pbp', [S.name(d.pit.name), S.thru(Math.min(Math.max(Math.round(n), 2), 8)), S.ra(Math.min(r, MAX_RA))]],
+      ['col', C('pt', [on(r === 0) && '오늘 공이 정말 좋아요. 타자들이 타이밍을 못 잡고 있어요.', on(r === 0) && '실투가 거의 없어요. 완벽한 투구입니다.',
+        on(r >= 1 && r <= 2) && '잘 버텨 주고 있어요.', on(r >= 1 && r <= 2) && '실점은 했지만요, 투구 내용은 나쁘지 않습니다.',
+        on(r >= 3 && r <= 4) && '오늘은 공이 조금씩 몰리고 있어요.', on(r >= 3 && r <= 4) && '점수를 주긴 했지만 아직 무너진 건 아니에요.',
+        on(r >= 5) && '오늘은 좀 힘든 날이네요.', on(r >= 5) && '볼 배합을 바꿔 볼 필요가 있습니다.'])],
+      ...(all || Math.random() < 0.45 ? [['pbp', '투구 수는 괜찮습니까?'], ['col', C('ptpc', [on(pc < 60) && '아직 여유가 있어요.', on(pc >= 60 && pc < 85) && '아직은 괜찮습니다. 다만 다음 이닝이 고비예요.', on(pc >= 85) && '많이 던졌어요. 힘이 떨어질 때가 됐거든요.'])]] : [ackTurn()])]);
+    const xb = rb && rb.g && rb.bat.avg != null ? avgSegs(rb.bat.avg) : null, kb = rb ? rb.avgRank : 0, runs = d.R[d.half];
+    add('avg' + d.half, 2, xb && kb, () => [
+      ['pbp', [S.tAvg(bat), xb || avgSegs(0.3), S.rankIs(kb || 1)]],
+      ['col', C('tav', [on(kb === 1) && '타선이 정말 무섭거든요. 쉬어 갈 타순이 없어요.', on(kb === 1) && '리그에서 제일 잘 치는 팀이죠.', on(kb === 2 || kb === 3) && '타선은 꾸준한 편이에요.', on(kb === 2 || kb === 3) && '한번 터지면 무서운 타선이죠.',
+        on(kb >= 4) && '방망이가 좀 더 살아나야 돼요.', on(kb >= 4) && '타선이 터져 줘야 경기가 쉬워지거든요.'])],
+      ...(all || Math.random() < 0.5 ? [['pbp', '오늘 타선은 어떻습니까?'], ['col', C('tav2', [on(runs >= 3) && '오늘은 잘 풀리고 있어요. 타구 질이 좋습니다.', on(runs < 3) && '아직은 상대 투수에게 막혀 있죠.', on(runs < 3) && '기회는 올 거예요. 그때 살려야죠.'])]] : [ackTurn()])]);
+    const xf = rf && rf.g && rf.pit.era != null ? eraSegs(rf.pit.era) : null, kf = rf ? rf.eraRank : 0;
+    add('era' + d.half, 2, xf && kf, () => [
+      ['pbp', [S.tEra(fld), xf || eraSegs(4.5), S.rankIs(kf || 1)]],
+      ['col', C('ter', [on(kf === 1) && '마운드가 탄탄한 팀이에요.', on(kf === 1) && '투수력으로 버티는 팀이죠.', on(kf === 2 || kf === 3) && '투수진은 평균 정도예요.', on(kf === 2 || kf === 3) && '마운드는 크게 흔들리지 않는 팀이죠.',
+        on(kf >= 4) && '투수진이 좀 더 힘을 내야죠.', on(kf >= 4) && '실점이 많은 편이에요. 수비도 도와줘야 됩니다.'])], ackTurn()]);
+    const rk = rank[bat.id] || 0;
+    add('rk' + d.half, 1, rk, () => [
+      ['pbp', [S.teamC(bat), S.rankNow(rk || 1)]],
+      ['col', C('trk', [on(rk === 1) && '선두를 지키려면 이런 경기를 잡아야죠.', on(rk === 1) && '1위 팀다운 경기력이 필요해요.', on(rk === 2 || rk === 3) && '중위권 싸움이 치열하거든요.', on(rk === 2 || rk === 3) && '한 경기로 순위가 바뀔 수 있어요.',
+        on(rk >= 4) && '순위를 끌어올리려면 오늘이 중요해요.', on(rk >= 4) && '하위권에서 벗어나려면 연승이 필요하죠.'])], ackTurn()]);
+    add('late', 3, d.inn >= 7 && diff <= 1, () => [
+      ['pbp', all ? ['경기 후반, 한 점 승부입니다.', '경기 후반인데 아직 동점입니다.'] : diff ? '경기 후반, 한 점 승부입니다.' : '경기 후반인데 아직 동점입니다.'],
+      ['col', C('sl', ['집중력 싸움이에요. 볼넷 하나, 실책 하나가 치명적입니다.', '이제는 벤치도 바빠질 시간이죠.'])],
+      ['pbp', '어느 쪽이 유리하다고 보십니까?'],
+      ['col', C('sl2', ['솔직히 모르겠어요. 끝까지 봐야 됩니다.', '흐름을 먼저 잡는 쪽이 이길 겁니다.'])]]);
+    add('big', 2, diff >= 5, () => [
+      ['pbp', '점수 차가 많이 벌어졌습니다.'],
+      ['col', C('sb1', ['그래도 포기하면 안 되죠. 한 이닝에 뒤집힐 수도 있거든요.', '지고 있는 팀은 주자를 차곡차곡 모아야 돼요.'])],
+      ['pbp', '추격하려면 무엇이 필요할까요?'],
+      ['col', C('sb2', ['큰 것 한 방보다 출루가 먼저예요.', '일단 선두 타자가 살아 나가야죠.'])]]);
+    add('tie', 2, d.inn >= 4 && d.inn <= 6 && diff === 0, () => [
+      ['pbp', '팽팽한 승부가 이어지고 있습니다.'],
+      ['col', C('st', ['양쪽 투수가 다 좋아요. 실투 하나가 승부를 가를 겁니다.', '이런 경기는 수비에서 갈리는 경우가 많거든요.'])], ackTurn()]);
+    add('chase' + d.half, 2, !idle && d.inn >= 4 && behind >= 1 && behind <= 3, () => [
+      ['pbp', [S.teamC(bat), '추격이 필요한 상황입니다.']],
+      ['col', C('sc', ['한 점씩 따라가면 됩니다. 서두를 필요 없어요.', '선두 타자의 출루가 정말 중요해요.'])],
+      ['pbp', '이번 이닝이 기회가 될까요?'],
+      ['col', C('sc2', ['충분히 가능합니다. 지켜보시죠.', '주자만 나가면 분위기는 바뀌거든요.'])]]);
+    add('early', 1, !idle && d.inn >= 2 && d.inn <= 3, () => [
+      ['pbp', '아직 경기 초반입니다.'],
+      ['col', C('se', ['초반에는 투수들이 힘이 있거든요. 타자들이 공을 많이 봐야 돼요.', '타순이 한 바퀴 돌면 달라질 겁니다.'])], ackTurn()]);
+    add('crowd', 1, idle, () => [
+      ['pbp', '오늘 관중석이 가득 찼습니다.'], ['col', '응원 소리가 대단합니다, 오늘.'],
+      ['pbp', '선수들도 힘이 나겠죠?'], ['col', '그럼요. 이런 날은 없던 힘도 나거든요.']]);
+    add('how' + d.half + d.order, 2, idle, () => howTurns(d));
+    if (all) { pool.forEach((x) => chat(x.fn())); return null; }
+    if (!pool.length) return null;
+    let k = Math.random() * pool.reduce((t, x) => t + x.w, 0), it = pool[0];
+    for (const x of pool) { it = x; k -= x.w; if (k < 0) break; }
+    topics[it.key] = 1;
+    return it.fn();
+  }
+  // 타석에 들어선 타자의 기록을 놓고 주고받는다: 첫 타석에는 시즌 기록, 그다음부터는 오늘 기록. 말을 시작했으면 true
+  function batChat(d, ttl) {
+    const t = today(d), sb = d.sbat, all = !!tap, o = { ttl };
+    if (all || ((!t || t.pa === 0) && haveBat(sb) && Math.random() < (t ? 0.7 : 0.35))) {
+      const s = haveBat(sb) ? sb : DEMO_BAT, turns = [['pbp', all ? [SEASON, seasonLine(s)] : seasonLine(s)]];
+      if (all || Math.random() < 0.9) { turns.push(['col', batTalk(s)]); if (all || Math.random() < 0.35) turns.push(...howTurns(d)); else if (Math.random() < 0.4) turns.push(ackTurn()); }
+      if (!all) return chat(turns, o);
+      chat(turns);
+    }
+    const stat = all ? '' : statLine(d);
+    if (all || (stat && Math.random() < 0.55)) {
+      const turns = [['pbp', stat]], avg = !!t && t.ab >= 1 && t.ab <= MAX_AB && stat === S.avg(t.ab, t.h), h = t ? t.h : 0, ab = t ? t.ab : 0;
+      if (all || (avg && Math.random() < 0.7)) {
+        turns.push(['col', C('td', [on(h >= 2) && '오늘 방망이가 뜨겁거든요.', on(h >= 2) && '타이밍이 완벽하게 맞고 있어요.', on(h === 1) && '타격감은 나쁘지 않아요.', on(h === 1) && '앞선 타석의 감을 이어 가야죠.',
+          on(!h && ab >= 2) && '오늘은 타이밍이 조금씩 늦어요.', on(!h && ab >= 2) && '안타는 없지만요, 타구 질은 괜찮았거든요.', on(!h && ab < 2) && '두 번째 승부니까요, 타자도 공이 눈에 익었을 거예요.'])]);
+        if (all || Math.random() < 0.35) turns.push(['pbp', '이번 타석은 어떨까요?'], ['col', C('td2', [on(h >= 1) && '지금 타격감이면 기대해 볼 만합니다.', on(!h) && '하나 나올 때가 됐어요.', '지켜보시죠.'])]);
+      } else if (!avg && Math.random() < 0.4) turns.push(['col', batterNote(d)]);
+      if (!all) return chat(turns, o);
+      chat(turns);
+    }
+    return false;
+  }
   // 경기가 잠잠할 때(투수가 공을 고르는 동안) 채워 주는 말
   function idleLine(d) {
     const pit = d.pit, [a, h] = d.R, diff = Math.abs(a - h), all = !!tap, pc = Math.floor(d.pc / 10) * 10;
@@ -548,6 +767,8 @@ const Cast = (() => {
     ])];
   }
   function idleSay(d) {
+    if (tap) innTalk(d, true);
+    else if (Math.random() < 0.45) { const turns = innTalk(d, true); if (turns) return chat(turns, { pri: 0, ttl: 600, hold: 0 }); }
     const [role, line] = idleLine(d);
     if (role === 'col') lastCol = Date.now();
     say(role, line, { pri: 0, ttl: 600 });
@@ -566,12 +787,15 @@ const Cast = (() => {
   let toldOuts = false;   // 방금 "원 아웃."이라고 말했는지 (다음 타자를 소개할 때 또 말하지 않으려고)
   const EV = {
     start(d) {
+      topics = {}; chatEnd = 0;
       const mt = S.match(d.away, d.home);
-      say('pbp', P('start', [['야구팬 여러분, 안녕하십니까.', mt], ['안녕하십니까.', mt], ['안녕하십니까.', S.versus(d.away, d.home), '경기 시작합니다!'], [mt, '지금 시작합니다.']]), { pri: 3, ttl: 4000 });
-      lastCol = Date.now();
-      say('col', C('start', ['네, 안녕하십니까.', '네, 반갑습니다.', '네, 안녕하세요. 좋은 경기 기대해 보겠습니다.', '네, 안녕하십니까. 오늘은 선취점이 중요해 보여요.']), { pri: 3, ttl: 9000 });
+      const hi = P('start', [['야구팬 여러분, 안녕하십니까.', mt], ['안녕하십니까.', mt], ['안녕하십니까.', S.versus(d.away, d.home), '경기 시작합니다!'], [mt, '지금 시작합니다.']]);
+      const re = C('start', ['네, 안녕하십니까.', '네, 반갑습니다.', '네, 안녕하세요. 좋은 경기 기대해 보겠습니다.', '네, 안녕하십니까. 오늘은 선취점이 중요해 보여요.']);
+      // 첫인사에 이어 순위나 팀 기록을 놓고 한 번 주고받은 뒤에 첫 타자를 소개한다
+      chat([['pbp', hi], ['col', re], ...openTalk(d)], { pri: 2, ttl: 4000, hold: 13000 });
     },
     resume(d) {
+      topics = {}; chatEnd = 0;
       const any = d.bases[0] || d.bases[1] || d.bases[2];
       say('pbp', P('resume', [['경기 이어집니다.', S.inn(d), S.score(d.R), stand(d)], ['다시 경기 속으로 갑니다.', S.inn(d), on(any) && S.sa(d.outs, any ? d.bases : [true, false, false]), on(!any) && NONE_P[d.outs]]]), { pri: 3, ttl: 3000 });
     },
@@ -591,10 +815,18 @@ const Cast = (() => {
       };
       if (all) Object.keys(lines).forEach((k) => { if (any || /^(last|first|lead|none)$/.test(k)) say('pbp', lines[k]()); });   // 주자가 없으면 주자를 말하는 줄은 건너뛴다
       const key = d.lead && d.inn >= 9 ? 'last' : d.lead && d.inn === 1 ? 'first' : d.lead ? 'lead' : d.half && d.inn >= 9 && behind === 0 && risp ? 'wo' : d.inn >= 9 && behind > 0 && behind <= onBase ? 'tying' : full ? 'full' : risp ? 'risp' : any ? 'on' : 'none';
-      say('pbp', lines[key](), { pri: 2, ttl: d.lead ? 12000 : 2800 });
+      const late = Math.max(0, chatEnd - Date.now());   // 앞의 이야기가 아직 끝나지 않았으면 그만큼 더 기다렸다가 소개한다
+      say('pbp', lines[key](), { pri: 2, ttl: (d.lead ? 12000 : 5000) + late });   // 앞의 결과 중계가 길면(득점 장면) 소개가 조금 늦게 나온다
       toldOuts = false;
-      const stat = statLine(d);
-      if (!all && stat && Math.random() < 0.55) return say('pbp', stat, { pri: 1, ttl: 3200 });   // 기록을 말했으면 해설은 쉰다
+      const ttl = (d.lead ? 14000 : 7000) + late;
+      if (all) { pitIntro(d); innTalk(d); batChat(d); statLine(d); color(batterNote(d)); return; }
+      // 이닝의 첫 타자: 1회말에는 선발 투수, 그 뒤로는 가끔 오늘의 투수나 팀 기록, 경기 흐름을 놓고 주고받는다
+      if (d.lead && (d.inn > 1 || d.half)) {
+        const turns = d.inn === 1 ? pitIntro(d) : Math.random() < 0.6 ? innTalk(d) : null;
+        if (turns && chat(turns, { ttl, hold: 13000 })) return;
+      }
+      if (d.lead && d.inn === 1 && !d.half) return;   // 경기 전 이야기를 막 마쳤다
+      if (batChat(d, ttl)) return;                    // 타자의 기록을 놓고 주고받았으면 여기까지
       color(batterNote(d), d.lead ? 0.2 : 0.4);
     },
     pitch(d) {
@@ -611,7 +843,8 @@ const Cast = (() => {
         return color(kk >= 2 ? C('kk', ['투수가 완전히 흐름을 잡았어요.', '타자들이 지금 손을 못 대고 있거든요.'])
           : d.hz < 0 ? C('kz', ['타자의 약점을 정확하게 찔렀어요.', '저 코스는 타자가 제일 싫어하는 곳이거든요.'])
             : d.fast ? C('kf', ['구위로 눌러 버렸네요.', '지금 공에 힘이 있어요.', '알고도 못 치는 공이죠.'])
-              : C('kb', [S.pitchGood(pn), S.pitchBest(pn), '타이밍을 완전히 뺏었어요.']), 0.5, { gap: 5000, ask: true });
+              : C('kb', [S.pitchGood(pn), S.pitchBest(pn), '타이밍을 완전히 뺏었어요.']), 0.5, { gap: 5000, ask: true,
+          more: (all || (k >= 4 && d.outs < 3)) && [P('k2', ['오늘 삼진이 많습니다.', '결정구가 통하고 있습니다.']), C('k3', ['카운트를 유리하게 끌고 가니까 결정구가 살아나는 거죠.', '타자들이 노리는 공이 안 오고 있어요.'])] });
       }
       if (d.end === 'BB') {
         say('pbp', d.scored ? [S.bb(d.flow), scoreLine(d)]
@@ -709,8 +942,17 @@ const Cast = (() => {
       toldOuts = r.type === 'OUT' && !r.runs && d.outs >= 1 && d.outs < 3 && Math.random() < 0.75;
       say('pbp', [line, toldOuts && S.outs(d.outs)], { pri, ttl: 3000, hot: r.runs > 0 || r.type === 'HR' });
       const is = (c) => all || c;
-      if (is(r.type === 'HR')) { color(C('ohr', ['완벽한 스윙이었어요.', '실투를 놓치지 않았네요.', '맞는 순간 알 수 있었어요.', '타구 속도가 정말 엄청났어요.', on(hz > 0) && '좋아하는 코스로 들어왔거든요. 놓칠 리가 없죠.']), 1, { gap: 0, pri: 2, ttl: 6000, ask: true }); if (!all) return; }
-      if (is(r.type === 'HIT' && r.runs)) { color(C('ort', ['정말 값진 적시타예요.', '집중력이 돋보였습니다.', '기회에 강한 모습을 보여 주네요.', '여기서 해 주네요, 역시.']), 0.7, { gap: 4000, ttl: 4000, ask: true }); if (!all) return; }
+      const shr = d.sbat && d.sbat.hr >= 1 && d.sbat.hr <= MAX_HR ? d.sbat.hr : 0;   // 이 홈런까지 더한 시즌 홈런 수
+      if (is(r.type === 'HR')) {
+        color(C('ohr', ['완벽한 스윙이었어요.', '실투를 놓치지 않았네요.', '맞는 순간 알 수 있었어요.', '타구 속도가 정말 엄청났어요.', on(hz > 0) && '좋아하는 코스로 들어왔거든요. 놓칠 리가 없죠.']), 1, { gap: 0, pri: 2, ttl: 9000, ask: true,
+          more: (all || (shr && d.flow !== 'walkoff')) && [[of, S.hrNth(shr || 1)], C('ohr2', ['장타력이 정말 대단한 선수예요.', '중요할 때 한 방을 쳐 주네요.', '이 한 방으로 분위기가 확 바뀌었어요.'])] });
+        if (!all) return;
+      }
+      if (is(r.type === 'HIT' && r.runs)) {
+        color(C('ort', ['정말 값진 적시타예요.', '집중력이 돋보였습니다.', '기회에 강한 모습을 보여 주네요.', '여기서 해 주네요, 역시.']), 0.7, { gap: 4000, pri: 2, ttl: 8000, ask: true,
+          more: (all || d.flow !== 'walkoff') && [P('ort2', ['득점권에서 강한 모습입니다.', '주자가 있을 때 더 무서운 타자군요.']), C('ort3', ['주자가 있으면 집중력이 달라지는 선수예요.', '노림수가 정확했어요. 기다리던 공이 온 거죠.'])] });
+        if (!all) return;
+      }
       if (is(r.type === 'HIT' && m && m.hi === 3)) { color(C('ohi', ['타선이 완전히 살아났어요.', '이번 이닝, 방망이가 터지고 있죠.']), 0.8, { gap: 3000 }); if (!all) return; }
       if (is(r.type === 'HIT' && r.infield)) { color('발로 만든 안타예요.', 0.5); if (!all) return; }
       if (is(r.type === 'HIT' && hz > 0)) { color(C('ohz', ['타자가 좋아하는 코스였거든요.', '실투였어요. 놓치지 않네요.']), 0.5); if (!all) return; }
@@ -743,7 +985,12 @@ const Cast = (() => {
       if (all || mine > 0) say('col', C('endw', ['정말 좋은 경기였습니다.', '투타 모두 좋았어요.']), { pri: 4, ttl: 9000 });
       if (all || mine < 0) say('col', C('endl', ['아쉽지만 다음 경기가 있으니까요.', '내일은 또 다를 겁니다.']), { pri: 4, ttl: 9000 });
       if (all || mine === 0) say('col', '끝까지 팽팽한 경기였네요.', { pri: 4, ttl: 9000 });
-      say('pbp', P('bye', ['지금까지 중계방송이었습니다. 고맙습니다.', '끝까지 함께해 주셔서 고맙습니다.']), { pri: 4, ttl: 15000 });
+      // 끝인사 앞에 오늘 경기를 한 번 정리한다
+      const diff = Math.abs(a - h);
+      chat([['pbp', P('endq', ['위원님, 오늘 경기를 한마디로 정리해 주시죠.', '오늘 경기, 어떻게 보셨습니까?'])],
+        ['col', C('ends', [on(diff >= 5) && '타선이 폭발한 경기였어요. 일찍 승부가 갈렸죠.', on(diff === 1) && '마지막까지 손에 땀을 쥐게 한 경기였어요.', on(a + h <= 4 && a !== h) && '투수들이 정말 잘 던진 경기였습니다.',
+          on(a === h) && '두 팀 모두 아쉬움이 남겠네요.', on(a !== h) && '점수를 내야 할 때 낸 팀이 이겼습니다.'])],
+        ['pbp', P('bye', ['지금까지 중계방송이었습니다. 고맙습니다.', '끝까지 함께해 주셔서 고맙습니다.'])]], { pri: 4, ttl: 15000, hold: 0 });
     },
   };
   const DEMO = { pbp: ['때렸습니다!', '큽니다!', '왼쪽!', '담장을 넘어갑니다! 홈런!'], col: ['완벽한 스윙이었어요.', '맞는 순간 알 수 있었어요.'] };
@@ -804,6 +1051,8 @@ const Cast = (() => {
     get said() { return said.slice(); },
     get missed() { return missed.slice(); },
     get busy() { return !!cur || q.length > 0; },
+    // 주고받는 이야기가 끝날 때까지 다음 공을 기다려 주었으면 하는 가장 긴 시간(ms). 읽으면 0 으로 돌아간다
+    get hold() { const v = wantHold; wantHold = 0; return v; },
     // 들어보기를 눌렀는데 소리가 나지 않는 화면인지 (null 은 아직 모름)
     get works() { return works; },
   };

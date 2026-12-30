@@ -325,6 +325,7 @@ const UI = (() => {
         <button type="button" class="mcard primary" data-go="league"><b>리그 모드</b><span>${st.game ? '이어하기 · ' + esc(gameLine(st.game)) : `다음 경기 · ${next.h === st.team ? '홈' : '원정'} vs ${esc(opp.full)}`}</span></button>
         <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 · 능력치 · 타순 바꾸기</span></button>
         <button type="button" class="mcard" data-go="shop"><b>상점</b><span>선수팩 사기 · 새 선수 영입</span></button>
+        <button type="button" class="mcard" data-go="stats"><b>기록</b><span>타율 · 방어율 · 순위</span></button>
       </div>`;
     // 대표 선수 3명
     const ids = Object.keys(st.owned).sort((a, b) => GRADES[cardById(b).g].rank - GRADES[cardById(a).g].rank).slice(0, 3);
@@ -407,7 +408,7 @@ const UI = (() => {
             ${st.game ? '<p class="note">하던 경기에는 그때의 선수와 능력치 그대로 나가요. 바꾼 내용은 다음 경기부터예요.</p>' : ''}
             <button type="button" class="btn ghost" data-v="close">닫기</button>`;
         box.innerHTML = `<div class="detail${picking ? ' picking' : ''}"><div class="detail-card"></div><div class="detail-side">
-          <h3>${esc(base.name)} <small>${GRADES[base.g].name}</small></h3>${side}</div></div>`;
+          <h3>${esc(base.name)} <small>${GRADES[base.g].name}</small></h3>${picking ? '' : seasonLine(id)}${side}</div></div>`;
         $('.detail-card', box).appendChild(cardEl(id));
       };
       box.onclick = (e) => {
@@ -503,8 +504,87 @@ const UI = (() => {
       </section>
       <section><h2 class="sec">순위</h2>${standingsHTML(League.standings(lg))}
         <p class="hint">승률은 승 ÷ (승 + 패)로 계산하고, 9회까지 동점이면 무승부예요.</p></section>
+      <section><div class="stat-head"><h2 class="sec">팀 기록</h2><button type="button" class="btn small ghost" data-go="stats">선수 기록 보기</button></div>${teamStatsHTML(Stats.table(lg), true)}</section>
       ${recent ? `<section><h2 class="sec">최근 내 경기</h2><ul class="recent">${recent}</ul></section>` : ''}`;
     $('#play').onclick = () => { Sfx.unlock(); Sfx.click(); playLeague(); };
+  }
+  /* ---------- 기록 ---------- */
+  const f3 = (x) => Stats.f3(x), f2 = (x) => Stats.f2(x);
+  // [열쇠, 머리글, 적는 법, 기본 정렬(−1 큰 것부터 · 1 작은 것부터)]
+  const BAT_COLS = [['avg', '타율', (r) => f3(r.avg), -1], ['g', '경기'], ['pa', '타석'], ['ab', '타수'], ['h', '안타'], ['d', '2루타'], ['t', '3루타'], ['hr', '홈런'], ['rbi', '타점'], ['r', '득점'], ['bb', '볼넷'], ['so', '삼진'],
+    ['obp', '출루율', (r) => f3(r.obp), -1], ['slg', '장타율', (r) => f3(r.slg), -1], ['ops', 'OPS', (r) => f3(r.ops), -1]];
+  const PIT_COLS = [['era', '방어율', (r) => f2(r.era), 1], ['g', '경기'], ['w', '승'], ['l', '패'], ['outs', '이닝', (r) => Stats.ip(r.outs)], ['so', '탈삼진'], ['bb', '볼넷'], ['h', '피안타'], ['hr', '피홈런'], ['r', '실점'], ['er', '자책점'],
+    ['whip', 'WHIP', (r) => f2(r.whip), 1]];
+  let statsTab = 'team', statsScope = 'mine';
+  const statsSort = { bat: 'avg', pit: 'era' };
+  const tmCell = (t) => `<span class="tm">${emblemSVG(t, 22)}${esc(t.full)}</span>`;
+  // 팀 기록 표. brief: 리그 화면에 넣는 간추린 표
+  function teamStatsHTML(rows, brief) {
+    if (!rows.some((r) => r.g)) return '<p class="hint">아직 기록이 없어요. 경기를 하면 팀과 선수의 기록이 쌓여요.</p>';
+    const me = (r) => (r.team.id === st.team ? 'me' : ''), rk = (n) => n || '-';
+    const byAvg = rows.slice().sort((a, b) => (a.avgRank || 9) - (b.avgRank || 9)), byEra = rows.slice().sort((a, b) => (a.eraRank || 9) - (b.eraRank || 9));
+    if (brief) return `<div class="tblwrap"><table class="rank stat"><thead><tr><th class="l">팀</th><th>경기</th><th>타율</th><th>홈런</th><th>득점</th><th>방어율</th><th>실점</th><th>탈삼진</th></tr></thead><tbody>
+      ${byAvg.map((r) => `<tr class="${me(r)}"><td class="l">${tmCell(r.team)}</td><td>${r.g}</td><td class="key">${f3(r.bat.avg)}</td><td>${r.bat.hr}</td><td>${r.bat.r}</td><td class="key">${f2(r.pit.era)}</td><td>${r.pit.r}</td><td>${r.pit.so}</td></tr>`).join('')}
+      </tbody></table></div>`;
+    return `<h2 class="sec">팀 타격</h2><div class="tblwrap"><table class="rank stat"><thead><tr><th>순위</th><th class="l">팀</th><th>타율</th><th>경기</th><th>타수</th><th>안타</th><th>2루타</th><th>3루타</th><th>홈런</th><th>득점</th><th>볼넷</th><th>삼진</th><th>출루율</th><th>장타율</th><th>OPS</th></tr></thead><tbody>
+      ${byAvg.map((r) => { const b = r.bat; return `<tr class="${me(r)}"><td>${rk(r.avgRank)}</td><td class="l">${tmCell(r.team)}</td><td class="key">${f3(b.avg)}</td><td>${r.g}</td><td>${b.ab}</td><td>${b.h}</td><td>${b.d}</td><td>${b.t}</td><td>${b.hr}</td><td>${b.r}</td><td>${b.bb}</td><td>${b.so}</td><td>${f3(b.obp)}</td><td>${f3(b.slg)}</td><td>${f3(b.ops)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <h2 class="sec">팀 투구</h2><div class="tblwrap"><table class="rank stat"><thead><tr><th>순위</th><th class="l">팀</th><th>방어율</th><th>경기</th><th>이닝</th><th>실점</th><th>자책점</th><th>피안타</th><th>피홈런</th><th>볼넷</th><th>탈삼진</th><th>WHIP</th></tr></thead><tbody>
+      ${byEra.map((r) => { const q = r.pit; return `<tr class="${me(r)}"><td>${rk(r.eraRank)}</td><td class="l">${tmCell(r.team)}</td><td class="key">${f2(q.era)}</td><td>${r.g}</td><td>${Stats.ip(q.outs)}</td><td>${q.r}</td><td>${q.er}</td><td>${q.h}</td><td>${q.hr}</td><td>${q.bb}</td><td>${q.so}</td><td>${f2(q.whip)}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
+  }
+  // 선수 기록 표 (머리글을 누르면 그 기록 순서로 다시 줄을 세운다)
+  function playerStatsHTML(kind, list) {
+    const cols = kind === 'bat' ? BAT_COLS : PIT_COLS, key = statsSort[kind], col = cols.find((c) => c[0] === key) || cols[0], dir = col[3] || -1;
+    const val = (r) => (r[key] == null ? (dir < 0 ? -1 : 1e9) : r[key]);
+    const rows = list.slice().sort((a, b) => (key === 'avg' || key === 'era' ? b.qual - a.qual : 0) || dir * (val(a) - val(b)) || b.g - a.g);
+    if (!rows.length) return '<p class="hint">아직 기록이 없어요. 경기를 하면 선수마다 기록이 쌓여요.</p>';
+    let n = 0;
+    return `<div class="tblwrap"><table class="rank stat"><thead><tr><th>순위</th><th class="l">선수</th>${cols.map((c) => `<th class="sortable" data-sort="${c[0]}" ${c[0] === key ? 'aria-sort="' + (dir < 0 ? 'descending' : 'ascending') + '"' : ''}>${c[1]}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map((r) => `<tr class="${r.team.id === st.team ? 'me' : ''}${r.qual ? '' : ' unq'}"><td>${++n}</td><td class="l"><span class="tm">${emblemSVG(r.team, 22)}${esc(r.name)}${r.qual ? '' : '<small>*</small>'}</span></td>${cols.map((c) => `<td class="${c[0] === key ? 'key' : ''}">${c[2] ? c[2](r) : r[c[0]]}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>`;
+  }
+  function statsPage(tab = statsTab) {
+    statsTab = tab;
+    if (!st.league) st.league = League.create(1);
+    const lg = st.league, mine = statsScope === 'mine', rec = lg.rec[st.team], played = rec.w + rec.l + rec.d, kept = (lg.stats && lg.stats[st.team] ? lg.stats[st.team].g : 0);
+    show('scr-stats'); topbar('#statsBar', { back: true, title: '기록' });   // 좁은 화면에서 제목이 잘리지 않게 짧게 (시즌은 아래에 적는다)
+    const tabs = [['team', '팀 기록'], ['bat', '타자 기록'], ['pit', '투수 기록']].map(([k, n]) => `<button type="button" role="tab" aria-selected="${tab === k}" data-tab="${k}">${n}</button>`).join('');
+    const scope = tab === 'team' ? '' : `<div class="viewsw"><button type="button" aria-pressed="${mine}" data-scope="mine">내 팀</button><button type="button" aria-pressed="${!mine}" data-scope="all">리그 전체</button></div>`;
+    const body = tab === 'team' ? teamStatsHTML(Stats.table(lg)) : playerStatsHTML(tab, Stats.players(lg, mine ? st.team : null)[tab]);
+    const note = tab === 'team' ? '타율 = 안타 ÷ 타수 · 방어율 = 자책점 × 9 ÷ 이닝 · 출루율 = (안타 + 볼넷) ÷ 타석 · 장타율 = 루타 ÷ 타수 · OPS = 출루율 + 장타율 · WHIP = (볼넷 + 피안타) ÷ 이닝'
+      : tab === 'bat' ? '머리글을 누르면 그 기록 순서로 볼 수 있어요. * 는 규정 타석(팀 경기 수 × 3.1)을 아직 못 채운 선수예요.'
+        : '머리글을 누르면 그 기록 순서로 볼 수 있어요. * 는 규정 이닝(팀 경기 수 × 1)을 아직 못 채운 선수예요. 실책으로 나간 주자의 득점은 자책점에 넣지 않아요.';
+    $('#stats').innerHTML = `
+      <div class="rost-head"><div class="tabs" role="tablist">${tabs}</div>${scope}</div>
+      ${body}
+      <p class="hint">${note}</p>
+      <p class="hint">시즌 ${lg.season} 기록이에요. 다른 팀끼리의 경기도 9회를 자동으로 진행해서 기록을 쌓아요.${kept < played ? ` 기록은 이 기능이 생긴 뒤의 경기부터 쌓여서, 내 팀은 ${played}경기 가운데 ${kept}경기만 들어 있어요.` : ''}</p>`;
+    $$('[data-tab]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsPage(b.dataset.tab); }; });
+    $$('[data-scope]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsScope = b.dataset.scope; statsPage(tab); }; });
+    $$('[data-sort]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsSort[tab] = b.dataset.sort; statsPage(tab); }; });
+  }
+  // 선수 상세 창에 적는 이번 시즌 기록
+  function seasonLine(id) {
+    const c = cardById(id), lg = st.league;
+    if (!lg || !lg.stats || !lg.stats[st.team]) return '';
+    if (c.kind === 'bat') {
+      const r = Stats.batOf(lg, st.team, id);
+      return r.pa ? `<p class="season">이번 시즌 <b>타율 ${f3(r.avg)}</b> · ${r.g}경기 ${r.ab}타수 ${r.h}안타 · 홈런 ${r.hr} · 타점 ${r.rbi}</p>` : '';
+    }
+    const r = Stats.pitOf(lg, st.team, id);
+    return r.g ? `<p class="season">이번 시즌 <b>방어율 ${f2(r.era)}</b> · ${r.g}경기 ${r.w}승 ${r.l}패 · ${Stats.ip(r.outs)}이닝 · 탈삼진 ${r.so}</p>` : '';
+  }
+  // 경기 결과 화면에 적는 오늘 내 팀의 기록 (시즌 기록에 더한 뒤에 부른다)
+  function boxHTML(g) {
+    if (!g.box) return '';
+    const t = g.me, lg = st.league, rs = g.ros[t], p = Stats.pit(g.box.pit[t]), sp = Stats.pitOf(lg, st.team, rs.pitcher.id), diff = g.R[t] - g.R[1 - t];
+    const rows = rs.batters.map((b, i) => {
+      const r = Stats.bat(g.box.bat[t][i]), s = Stats.batOf(lg, st.team, b.id);
+      return `<tr><td>${i + 1}</td><td class="l">${esc(b.name)}</td><td>${r.ab}</td><td>${r.h}</td><td>${r.hr}</td><td>${r.rbi}</td><td>${r.r}</td><td>${r.bb}</td><td>${r.so}</td><td class="key">${f3(s.avg)}</td></tr>`;
+    }).join('');
+    return `<div class="tblwrap"><table class="rank stat box"><thead><tr><th>타순</th><th class="l">오늘의 타자</th><th>타수</th><th>안타</th><th>홈런</th><th>타점</th><th>득점</th><th>볼넷</th><th>삼진</th><th>시즌 타율</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="season">투수 <b>${esc(rs.pitcher.name)}</b> · ${Stats.ip(p.outs)}이닝 ${p.r}실점(${p.er}자책) · 탈삼진 ${p.so} · 볼넷 ${p.bb}${diff > 0 ? ' · 승리 투수' : diff < 0 ? ' · 패전 투수' : ''} · 시즌 방어율 <b>${f2(sp.era)}</b>${g.boxPart ? '<br>이어서 한 경기라서 기록지는 이어 한 뒤의 것만 적혔어요.' : ''}</p>`;
   }
   function playLeague() {
     if (!st.game) {
@@ -513,7 +593,7 @@ const UI = (() => {
       st.game = Game.newState(m.a, m.h, st.team); Store.save(true);
     }
     show('scr-game'); $('#coach').hidden = true;
-    gameOpts = { state: st.game, onSave: () => Store.save(), onEnd: onGameEnd };
+    gameOpts = { state: st.game, onSave: () => Store.save(), onEnd: onGameEnd, league: st.league };
     Game.start(gameOpts);
   }
   function onGameEnd(g) {
@@ -521,6 +601,7 @@ const UI = (() => {
     const items = [[{ W: '승리 보상', L: '경기 참가 보상', D: '무승부 보상' }[kind], { W: 300, L: 100, D: 150 }[kind]],
       [`득점 ${g.R[my]}점`, g.R[my] * 10], [`안타 ${g.stat.hits}개`, g.stat.hits * 8], [`홈런 ${g.stat.hr}개`, g.stat.hr * 40], [`삼진 ${g.stat.k}개`, g.stat.k * 10]];
     const total = items.reduce((a, c) => a + c[1], 0);
+    if (g.box) Stats.merge(st.league, { teams: g.teams, ids: Stats.idsOf(g), box: g.box, R: g.R });   // 오늘 기록을 시즌 기록에 더한다
     st.coins += total; League.report(st.league, st.team, g.R[1], g.R[0]); st.game = null; gameOpts = null; Store.save(true);
     show('scr-result');
     if (kind === 'W') Sfx.fanfare(); else Sfx.coin();
@@ -532,6 +613,7 @@ const UI = (() => {
         <h2 class="welcome">${{ W: '승리!', L: '패배', D: '무승부' }[kind]}</h2>
         <div class="matchup"><div class="mt">${emblemSVG(tA, 52)}<b>${esc(tA.full)}</b></div><div class="vsbig">${g.R[0]} : ${g.R[1]}</div><div class="mt">${emblemSVG(tH, 52)}<b>${esc(tH.full)}</b></div></div>
         <div class="tblwrap"><table class="linescore"><thead><tr><th class="l">팀</th>${Array.from({ length: 9 }, (_, i) => `<th>${i + 1}</th>`).join('')}<th class="tot">R</th><th class="tot">H</th><th class="tot">E</th><th class="tot">B</th></tr></thead><tbody>${row(0, tA)}${row(1, tH)}</tbody></table></div>
+        ${boxHTML(g)}
         <ul class="earn">${items.filter((x) => x[1] > 0).map((x) => `<li><span>${x[0]}</span><b>+${x[1]}</b></li>`).join('')}<li class="sum"><span>받은 코인</span><b><i class="coin"></i>${total}</b></li></ul>
         <button type="button" class="btn big" id="next">확인</button></div>`;
     $('#next').onclick = () => { Sfx.click(); league(); };
@@ -804,7 +886,7 @@ const UI = (() => {
     $('#gMenu').onclick = gameMenu;
     document.addEventListener('click', async (e) => {
       const go = e.target.closest('[data-go]'), act = e.target.closest('[data-act]');
-      if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, shop, roster: () => roster('mine') })[go.dataset.go](); }
+      if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, shop, roster: () => roster('mine'), stats: () => statsPage() })[go.dataset.go](); }
       if (act && act.dataset.act === 'song') toggleSong();
       if (act && act.dataset.act === 'cast') { Sfx.unlock(); Sfx.click(); castPanel(); }
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }

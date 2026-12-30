@@ -18,6 +18,7 @@ const Game = (() => {
   let S = null;            // 연출용 임시 상태
   let cfg = {};
   let token = 0, raf = 0, active = false, bound = false, bannerTimer = 0;
+  let season = null;       // 경기를 시작할 때의 팀 기록과 순위 (중계가 말한다): { rows: { 팀id: 팀 기록 }, rank: { 팀id: 순위 } }
 
   /* ================= 경기 상태 ================= */
   function assignPositions(batters) {
@@ -40,6 +41,7 @@ const Game = (() => {
       teams: [awayId, homeId], me, inn: 1, half: 0, outs: 0, b: 0, s: 0, bases: [null, null, null],
       line: [[0], []], R: [0, 0], H: [0, 0], E: [0, 0], B: [0, 0], idx: [0, 0], pc: [0, 0], ros,
       stat: { hr: 0, hits: 0, k: 0 }, over: false, started: false,
+      box: Stats.newBox(),   // 오늘 경기의 기록지: 타자별 타수·안타·타점, 투수별 이닝·자책점 (stats.js)
     };
   }
   const batRos = () => g.ros[g.half];
@@ -282,17 +284,19 @@ const Game = (() => {
     g.pc[1 - g.half]++;
     if (kind === 'ball') { g.b++; if (g.b >= 4) { walk(); return 'BB'; } }
     else if (kind === 'foul') { if (g.s < 2) g.s++; }
-    else { g.s++; if (g.s >= 3) { g.outs++; if (!meBat()) g.stat.k++; return 'K'; } }
+    else { g.s++; if (g.s >= 3) { g.outs++; if (!meBat()) g.stat.k++; if (g.box) Stats.strikeout(g.box, g.half, g.idx[g.half]); return 'K'; } }
     return null;
   }
   function walk() {
     const nb = g.bases.slice(), me = g.idx[g.half];
     g.B[g.half]++;
+    if (g.box) Stats.walk(g.box, g.half, me, nb[0] != null && nb[1] != null && nb[2] != null ? nb[2] : null);
     if (nb[0] != null) { if (nb[1] != null) { if (nb[2] != null) score(1); nb[2] = nb[1]; } nb[1] = nb[0]; }
     nb[0] = me; g.bases = nb;
   }
   function applyRes(res) {
     g.pc[1 - g.half]++;
+    if (g.box) Stats.play(g.box, g.half, g.idx[g.half], res);
     g.bases = res.newBases; g.outs += res.outs; score(res.runs);
     if (res.type === 'HIT' || res.type === 'HR') { g.H[g.half]++; if (meBat()) { g.stat.hits++; if (res.type === 'HR') g.stat.hr++; } }
     if (res.type === 'E') g.E[1 - g.half]++;
@@ -306,16 +310,17 @@ const Game = (() => {
   }
   function doChange() {
     g.outs = 0; g.bases = [null, null, null];
+    if (g.box) Stats.halfEnd(g.box);
     if (g.half === 0) { if (g.inn >= 9 && g.R[1] > g.R[0]) return 'over'; g.half = 1; }
     else { if (g.inn >= 9) return 'over'; g.inn++; g.half = 0; }
     g.line[g.half][g.inn - 1] = 0;
     return 'next';
   }
 
-  // 화면 없이 한 경기를 자동 진행 (밸런스 점검용)
-  function autoGame(awayId, homeId) {
+  // 화면 없이 한 경기를 자동 진행: 다른 팀끼리의 리그 경기에 쓴다 (점수와 기록지가 나온다). myTeam 을 주면 그 팀은 내 선수단으로 나간다 (점검용)
+  function autoGame(awayId, homeId, myTeam = null) {
     const keep = [g, S, cfg];
-    g = newState(awayId, homeId, null); S = { hist: [] }; cfg = {};
+    g = newState(awayId, homeId, myTeam); S = { hist: [] }; cfg = {};
     let guard = 0;
     while (guard++ < 3000) {
       const p = cpuPitch(), c = cpuDecide(p);
@@ -331,7 +336,7 @@ const Game = (() => {
       if (r === 'change') r = doChange();
       if (r === 'over') break;
     }
-    const out = { R: g.R.slice(), H: g.H.slice(), B: g.B.slice(), E: g.E.slice(), pc: g.pc.slice(), inn: g.inn };
+    const out = { R: g.R.slice(), H: g.H.slice(), B: g.B.slice(), E: g.E.slice(), pc: g.pc.slice(), inn: g.inn, teams: g.teams.slice(), box: g.box, ids: Stats.idsOf(g) };
     [g, S, cfg] = keep;
     return out;
   }
@@ -369,8 +374,12 @@ const Game = (() => {
       inn: g.inn, half: g.half, outs: g.outs, b: g.b, s: g.s, bases: g.bases.map((v) => v != null), R: g.R.slice(), me: g.me, mine: meBat(),
       away: teamById(g.teams[0]), home: teamById(g.teams[1]), bt: batter(), pit: pitcher(), order: g.idx[g.half] + 1, pits: g.ros.map((r) => r.pitcher.name),
       pc: g.pc[1 - g.half], memo: g.cm,
+      sbat: seasonBat(g.half, g.idx[g.half]), spit: seasonPit(1 - g.half), spits: [seasonPit(0), seasonPit(1)], tpit: g.box ? Stats.pit(g.box.pit[1 - g.half]) : null, season,
     }, x));
   }
+  // 선수의 시즌 기록 (오늘 경기에서 쌓은 것까지 더한 값)
+  const seasonBat = (t, i) => (cfg.practice ? null : Stats.batOf(cfg.league, g.teams[t], g.ros[t].batters[i].id, g.box ? g.box.bat[t][i] : null));
+  const seasonPit = (t) => (cfg.practice ? null : Stats.pitOf(cfg.league, g.teams[t], g.ros[t].pitcher.id, g.box ? g.box.pit[t] : null));
   // 중계 자막 줄은 경기장 밖 맨 아래에 있다. 연습 때와 자막을 껐을 때는 치워서 경기장을 넓게 쓴다
   function capBar() {
     const el = $('#cap'); if (!el) return;
@@ -399,11 +408,12 @@ const Game = (() => {
     S.phase = 'idle'; S.pitch = null; S.swing = null; S.cpuSwing = null; S.ball = null; S.play = null; S.pitT0 = -1; S.trail = [];
     hud();
     persist();
+    const chat = Cast.hold || 0;   // 중계가 주고받는 이야기를 마칠 때까지 기다려 주었으면 하는 시간
     if (meBat()) {
-      const hold = S.hold || 0, upTo = S.wait || 0; S.hold = 0; S.wait = 0;
+      const hold = S.hold || 0, upTo = Math.max(S.wait || 0, chat); S.hold = 0; S.wait = 0;
       await sleep((cfg.practice ? 1200 : 900) + hold);
       if (tk !== token || S.phase !== 'idle') return;
-      // 경기를 시작할 때와 공수가 바뀐 뒤에는, 중계가 이닝 정리와 선두 타자 소개를 마칠 때까지 첫 공을 조금 기다린다 (실제 중계처럼)
+      // 경기를 시작할 때와 공수가 바뀐 뒤, 그리고 중계가 기록을 놓고 주고받을 때에는 그 말이 끝날 때까지 공을 조금 기다린다 (실제 중계처럼)
       for (let t = 0; t < upTo && Cast.on && Cast.busy; t += 150) { await sleep(150); if (tk !== token || S.phase !== 'idle') return; }
       beginPitch(cpuPitch());
     }
@@ -682,7 +692,9 @@ const Game = (() => {
     const bt = batter(), pit = pitcher(), mine = meBat();
     // 내 선수의 능력치: 보통은 경기장 왼쪽 위에 띄우고, 가로로 눕힌 휴대폰에서 자막 줄을 켰을 때는 이 줄에 적는다 (좁아진 경기장에서 타자의 헬멧에 닿지 않게)
     const vsP = mine ? '' : `<span class="sb-vs"> · 구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}</span>`, vsB = mine ? `<span class="sb-vs"> · 파워 ${bt.s[0]} · 주력 ${bt.s[2]}</span>` : '';
-    h += `<div class="sb-foot"><span>투수 <b>${esc(pit.name)}</b>${vsP} · 투구수 ${g.pc[1 - g.half]}</span><span class="sb-spd">${esc(S.lastSpeed || '')}</span><span>${g.idx[g.half] + 1}번 타자 <b>${esc(bt.name)}</b>${vsB}</span></div>`;
+    const sp = seasonPit(1 - g.half), sbt = seasonBat(g.half, g.idx[g.half]);
+    const era = sp && sp.outs ? ` · 방어율 ${Stats.f2(sp.era)}` : '', avg = sbt && sbt.ab ? ` · 타율 ${Stats.f3(sbt.avg)}` : '';
+    h += `<div class="sb-foot"><span>투수 <b>${esc(pit.name)}</b>${vsP}${era} · 투구수 ${g.pc[1 - g.half]}</span><span class="sb-spd">${esc(S.lastSpeed || '')}</span><span>${g.idx[g.half] + 1}번 타자 <b>${esc(bt.name)}</b>${vsB}${avg}</span></div>`;
     sb.innerHTML = h;
     // 조작 버튼
     const act = $('#actBtn'), list = $('#pitchList');
@@ -980,12 +992,19 @@ const Game = (() => {
   }
 
   /* ================= 시작과 끝 ================= */
-  /* opts: { state, practice: 'bat'|'pitch', onSave, onEnd, onEvent } */
+  /* opts: { state, practice: 'bat'|'pitch', onSave, onEnd, onEvent, league: 시즌 기록을 읽어 올 리그 } */
   function start(opts) {
     cfg = opts; g = opts.state; token++; active = true;
     Cast.hush();
     if (g.hp == null) { g.hp = g.started ? 9 : 0; g.hreach = 0; }   // 예전에 저장한 경기는 이번 공격을 처음부터 세지 못했다
     if (!g.cm && !opts.practice) g.cm = Cast.memo(!g.started);       // 중계가 경기 흐름을 말하려고 적어 두는 기록
+    if (!g.box && !opts.practice) { g.box = Stats.newBox(); g.boxPart = g.started; }   // 예전에 저장한 경기는 남은 부분만 기록지에 적힌다
+    season = null;
+    if (!opts.practice && cfg.league) {
+      season = { rows: {}, rank: {} };
+      Stats.table(cfg.league).forEach((r) => { season.rows[r.id] = r; });
+      League.standings(cfg.league).forEach((r) => { season.rank[r.team.id] = r.g ? r.rank : 0; });
+    }
     Sfx.crowd(true);
     cv = $('#cv'); ctx = cv.getContext('2d'); pad = 0;
     capBar();

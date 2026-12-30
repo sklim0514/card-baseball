@@ -335,7 +335,7 @@ const League = (() => {
   function create(season) {
     const rec = {};
     TEAMS.forEach((t) => { rec[t.id] = { w: 0, l: 0, d: 0, rs: 0, ra: 0, st: '', sn: 0 }; });
-    return { season, ri: 0, rounds: schedule(), rec, done: false };
+    return { season, ri: 0, rounds: schedule(), rec, done: false, stats: {} };   // stats: 팀별 선수 기록 (stats.js)
   }
   function apply(lg, gm) {
     const H = lg.rec[gm.h], A = lg.rec[gm.a];
@@ -344,7 +344,13 @@ const League = (() => {
     if (gm.hs > gm.as) { upd(H, 'W'); upd(A, 'L'); } else if (gm.hs < gm.as) { upd(H, 'L'); upd(A, 'W'); } else { upd(H, 'D'); upd(A, 'D'); }
   }
   function poisson(m) { const L = Math.exp(-m); let k = 0, p = 1; do { k++; p *= Math.random(); } while (p > L); return k - 1; }
-  function sim(gm) {
+  // 다른 팀끼리의 경기. 경기 엔진으로 9회를 자동 진행해서 점수와 선수 기록을 함께 얻는다 (엔진이 없으면 점수만 뽑는다)
+  function sim(lg, gm) {
+    if (typeof Game !== 'undefined' && Game.autoGame && typeof Stats !== 'undefined') {
+      const r = Game.autoGame(gm.a, gm.h);
+      gm.as = r.R[0]; gm.hs = r.R[1]; Stats.merge(lg, r);
+      return;
+    }
     const sh = teamById(gm.h).str + 1.5, sa = teamById(gm.a).str;
     gm.hs = poisson(clamp(4.3 + (sh - sa) * 0.09, 1.5, 9)); gm.as = poisson(clamp(4.3 + (sa - sh) * 0.09, 1.5, 9));
   }
@@ -353,7 +359,7 @@ const League = (() => {
     while (lg.ri < lg.rounds.length) {
       const rd = lg.rounds[lg.ri], mine = rd.games.find((x) => x.h === me || x.a === me);
       if (mine && mine.hs === null) return mine;
-      rd.games.forEach((x) => { if (x.hs === null) { sim(x); apply(lg, x); } });
+      rd.games.forEach((x) => { if (x.hs === null) { sim(lg, x); apply(lg, x); } });
       lg.ri++;
     }
     lg.done = true; return null;
