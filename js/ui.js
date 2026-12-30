@@ -83,6 +83,7 @@ const UI = (() => {
       <div class="card-art"><canvas width="300" height="240"></canvas><span class="card-no">${base.no}</span>${base.kind === 'bat' ? zoneHTML(base) : ''}${opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : ''}</div>
       <div class="card-name">${esc(base.name)}</div>
       <ul class="card-stats">${names.map((n, i) => `<li><span>${n}</span><i><u style="width:${p.s[i]}%"></u></i><b>${p.s[i]}</b></li>`).join('')}</ul>
+      ${opts.season ? recOf(id) : ''}
       <div class="card-tag">${esc(tagOf(base))}</div>`;
     Art.cardArt($('canvas', el), base, team);
     return el;
@@ -346,8 +347,8 @@ const UI = (() => {
     const owned = (c) => !!st.owned[c.id], mine = ALL_CARDS.filter(owned), byGrade = rosterView === 'grade';
     const bench = mine.filter((c) => !st.lineup.includes(c.id) && c.id !== st.starter).sort((a, b) => GRADES[b.g].rank - GRADES[a.g].rank);
     const roleOf = (id) => { const i = st.lineup.indexOf(id); return i >= 0 ? `${i + 1}번` : id === st.starter ? '선발' : '후보'; };
-    const mineEl = (c) => cardEl(c.id, { button: true, badge: roleOf(c.id) });
-    const anyEl = (c) => cardEl(c.id, owned(c) ? { button: true } : { cls: 'dim', badge: '미보유' });
+    const mineEl = (c) => cardEl(c.id, { button: true, badge: roleOf(c.id), season: true });
+    const anyEl = (c) => cardEl(c.id, owned(c) ? { button: true, season: true } : { cls: 'dim', badge: '미보유', season: true });
     $('#roster').innerHTML = `
       <div class="rost-head">
         <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${tab === 'mine'}" data-tab="mine">내 선수 ${mine.length}명</button>
@@ -355,7 +356,7 @@ const UI = (() => {
         <div class="viewsw" role="group" aria-label="보기 방식"><span>보기</span>
           <button type="button" aria-pressed="${!byGrade}" data-view="all">한꺼번에</button><button type="button" aria-pressed="${byGrade}" data-view="grade">등급별</button></div>
       </div>
-      <p class="hint">${tab === 'mine' ? '카드를 누르면 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
+      <p class="hint">${tab === 'mine' ? '카드 아래 두 줄은 이번 시즌 기록이에요. 카드를 누르면 더 자세한 기록을 보고, 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
       <div class="rost-body" id="grid"></div>`;
     const body = $('#grid');
     // 제목이 붙은 카드 묶음
@@ -564,16 +565,29 @@ const UI = (() => {
     $$('[data-scope]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsScope = b.dataset.scope; statsPage(tab); }; });
     $$('[data-sort]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsSort[tab] = b.dataset.sort; statsPage(tab); }; });
   }
+  // 내 팀에서 뛴 이번 시즌 기록 (없으면 null)
+  function myRec(id) {
+    const c = cardById(id), lg = st.league;
+    if (!st.owned[id] || !lg || !lg.stats || !lg.stats[st.team]) return null;
+    const r = c.kind === 'bat' ? Stats.batOf(lg, st.team, id) : Stats.pitOf(lg, st.team, id);
+    return (c.kind === 'bat' ? r.pa : r.g) ? r : null;
+  }
+  // 선수단 카드에 적는 이번 시즌 기록 두 줄: 타자는 타율 / 홈런·타점, 투수는 방어율 / 승패·삼진 (아직 뛴 적이 없으면 –)
+  function recOf(id) {
+    const r = myRec(id), n = (v) => `<b>${r ? v : '–'}</b>`;
+    const rows = cardById(id).kind === 'bat'
+      ? [['타율', r && r.ab ? f3(r.avg) : '–'], [`홈런 ${n(r && r.hr)}`, `타점 ${n(r && r.rbi)}`]]
+      : [['방어율', r && r.outs ? f2(r.era) : '–'], [r ? `<b>${r.w}</b>승 <b>${r.l}</b>패` : '승패 <b>–</b>', `삼진 ${n(r && r.so)}`]];
+    return `<div class="card-rec"><p><span>${rows[0][0]}</span><b>${rows[0][1]}</b></p><p><span>${rows[1][0]}</span><span>${rows[1][1]}</span></p></div>`;
+  }
   // 선수 상세 창에 적는 이번 시즌 기록
   function seasonLine(id) {
-    const c = cardById(id), lg = st.league;
-    if (!lg || !lg.stats || !lg.stats[st.team]) return '';
-    if (c.kind === 'bat') {
-      const r = Stats.batOf(lg, st.team, id);
-      return r.pa ? `<p class="season">이번 시즌 <b>타율 ${f3(r.avg)}</b> · ${r.g}경기 ${r.ab}타수 ${r.h}안타 · 홈런 ${r.hr} · 타점 ${r.rbi}</p>` : '';
-    }
-    const r = Stats.pitOf(lg, st.team, id);
-    return r.g ? `<p class="season">이번 시즌 <b>방어율 ${f2(r.era)}</b> · ${r.g}경기 ${r.w}승 ${r.l}패 · ${Stats.ip(r.outs)}이닝 · 탈삼진 ${r.so}</p>` : '';
+    const r = myRec(id);
+    if (!r) return st.league && st.league.stats && st.league.stats[st.team] && st.owned[id] ? '<p class="season">이번 시즌에는 아직 경기에 나가지 않았어요.</p>' : '';
+    const cells = cardById(id).kind === 'bat'
+      ? [['타율', f3(r.avg), 1], ['출루율', f3(r.obp)], ['장타율', f3(r.slg)], ['OPS', f3(r.ops)], ['경기', r.g], ['타수', r.ab], ['안타', r.h], ['2루타', r.d], ['3루타', r.t], ['홈런', r.hr], ['타점', r.rbi], ['득점', r.r], ['볼넷', r.bb], ['삼진', r.so]]
+      : [['방어율', f2(r.era), 1], ['WHIP', f2(r.whip)], ['승', r.w], ['패', r.l], ['경기', r.g], ['이닝', Stats.ip(r.outs)], ['탈삼진', r.so], ['볼넷', r.bb], ['피안타', r.h], ['피홈런', r.hr], ['실점', r.r], ['자책점', r.er]];
+    return `<div class="season"><p>이번 시즌 기록</p><dl class="recs">${cells.map(([k, v, key]) => `<div${key ? ' class="key"' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>`;
   }
   // 경기 결과 화면에 적는 오늘 내 팀의 기록 (시즌 기록에 더한 뒤에 부른다)
   function boxHTML(g) {

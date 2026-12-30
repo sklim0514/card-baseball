@@ -690,11 +690,21 @@ const Game = (() => {
         <rect class="${bs[0] != null ? 'on' : ''}" x="11" y="-7" width="14" height="14" transform="rotate(45 18 0)"/>
       </g></svg></div></div>`;
     const bt = batter(), pit = pitcher(), mine = meBat();
-    // 내 선수의 능력치: 보통은 경기장 왼쪽 위에 띄우고, 가로로 눕힌 휴대폰에서 자막 줄을 켰을 때는 이 줄에 적는다 (좁아진 경기장에서 타자의 헬멧에 닿지 않게)
-    const vsP = mine ? '' : `<span class="sb-vs"> · 구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}</span>`, vsB = mine ? `<span class="sb-vs"> · 파워 ${bt.s[0]} · 주력 ${bt.s[2]}</span>` : '';
     const sp = seasonPit(1 - g.half), sbt = seasonBat(g.half, g.idx[g.half]);
-    const era = sp && sp.outs ? ` · 방어율 ${Stats.f2(sp.era)}` : '', avg = sbt && sbt.ab ? ` · 타율 ${Stats.f3(sbt.avg)}` : '';
-    h += `<div class="sb-foot"><span>투수 <b>${esc(pit.name)}</b>${vsP}${era} · 투구수 ${g.pc[1 - g.half]}</span><span class="sb-spd">${esc(S.lastSpeed || '')}</span><span>${g.idx[g.half] + 1}번 타자 <b>${esc(bt.name)}</b>${vsB}${avg}</span></div>`;
+    if (sp && sbt) {
+      // 맞대결 줄: 투수와 타자 둘 다, 첫 줄에 능력치를 적고 둘째 줄에 이번 시즌 기록(오늘 경기까지 더한 값)을 적는다
+      const row = g.box ? g.box.bat[g.half][g.idx[g.half]] : null, today = row && row[1] ? `오늘 ${row[2]}타수 ${row[3]}안타` : '오늘 첫 타석';
+      h += `<div class="sb-foot mu">
+        <div class="mu-p"><p><em>투수</em><b>${esc(pit.name)}</b><span>구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}</span></p>
+          <p>방어율 <b>${Stats.f2(sp.era)}</b> · ${sp.w}승 ${sp.l}패 · 탈삼진 ${sp.so} · 투구수 ${g.pc[1 - g.half]}</p></div>
+        <span class="sb-spd">${esc(S.lastSpeed || '')}</span>
+        <div class="mu-b"><p><em>${g.idx[g.half] + 1}번 타자</em><b>${esc(bt.name)}</b><span>파워 ${bt.s[0]} · 수비 ${bt.s[1]} · 주력 ${bt.s[2]}</span></p>
+          <p>타율 <b>${Stats.f3(sbt.avg)}</b> · 홈런 ${sbt.hr} · 타점 ${sbt.rbi} · ${today}</p></div></div>`;
+    } else {
+      // 연습: 기록이 없다. 내 선수의 능력치만 보통은 경기장 왼쪽 위에 띄우고, 가로로 눕힌 휴대폰에서 자막 줄을 켰을 때는 이 줄에 적는다 (좁아진 경기장에서 타자의 헬멧에 닿지 않게)
+      const vsP = mine ? '' : `<span class="sb-vs"> · 구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}</span>`, vsB = mine ? `<span class="sb-vs"> · 파워 ${bt.s[0]} · 주력 ${bt.s[2]}</span>` : '';
+      h += `<div class="sb-foot"><span>투수 <b>${esc(pit.name)}</b>${vsP} · 투구수 ${g.pc[1 - g.half]}</span><span class="sb-spd">${esc(S.lastSpeed || '')}</span><span>${g.idx[g.half] + 1}번 타자 <b>${esc(bt.name)}</b>${vsB}</span></div>`;
+    }
     sb.innerHTML = h;
     // 조작 버튼
     const act = $('#actBtn'), list = $('#pitchList');
@@ -709,6 +719,8 @@ const Game = (() => {
       }).join('');
     }
     const info = $('#vsInfo');
+    info.hidden = !!(sp && sbt);   // 경기에서는 맞대결 줄에 둘 다 적혀 있으니 경기장 위에는 띄우지 않는다 (연습 때만)
+    $('#scr-game').classList.toggle('mu-on', !!(sp && sbt));
     info.innerHTML = mine
       ? `<b>${esc(bt.name)}</b> 파워 ${bt.s[0]} · 주력 ${bt.s[2]}`
       : `<b>${esc(pit.name)}</b> 구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}`;

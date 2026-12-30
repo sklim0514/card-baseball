@@ -195,6 +195,12 @@ button.card:hover { transform: translateY(-4px); }
 .card-stats i { display: block; height: 4.2cqw; border-radius: 99px; background: #2a3358; overflow: hidden; }
 .card-stats u { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--g2), var(--g1)); }
 .card-stats b { font-family: var(--fl); font-weight: 900; font-size: 10.5cqw; color: #fff; text-align: right; }
+/* 선수단 카드의 이번 시즌 기록 두 줄 (타자: 타율 / 홈런·타점, 투수: 방어율 / 승패·삼진). 글씨 크기는 위의 능력치와 맞춘다 */
+.card-rec { display: grid; gap: 1.2cqw; margin: 0; padding: 1.8cqw 5cqw 2.4cqw; background: #10162f; border-top: .6cqw solid #262f5a; }
+.card-rec p { display: flex; justify-content: space-between; align-items: baseline; margin: 0; font-size: 7.6cqw; line-height: 1.2; color: #cfd6f3; white-space: nowrap; }
+.card-rec b { font-family: var(--fl); font-weight: 900; font-size: 10.5cqw; color: #fff; }
+.card-rec p:first-child b { color: var(--amber); }
+.card-rec p + p b { font-size: 9cqw; }
 .card-tag { flex: 1; background: #10162f; color: #9fa9d4; font-size: 6cqw; line-height: 1.3; text-align: center; padding: 0 2cqw 3cqw; border-radius: 0 0 9px 9px; }
 .card.g-L::after, .card.g-S::after {
   content: ""; position: absolute; inset: 0; pointer-events: none; mix-blend-mode: overlay;
@@ -353,6 +359,12 @@ button.card:hover { transform: translateY(-4px); }
 .stat th[aria-sort="descending"]::after { content: ' ▼'; font-size: 10px; } .stat th[aria-sort="ascending"]::after { content: ' ▲'; font-size: 10px; }
 .stat.box th, .stat.box td { padding: 6px 7px; font-size: 14px; }
 .season { color: var(--dim); font-size: 14px; } .season b { color: var(--amber); font-weight: 400; }
+.season > p { margin: 0 0 6px; }
+.recs { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 5px; margin: 0; }
+.recs div { padding: 3px 2px 5px; border-radius: 8px; background: rgba(255, 255, 255, .07); text-align: center; }
+.recs dt { font-size: 12px; line-height: 1.35; color: var(--dim); white-space: nowrap; }
+.recs dd { margin: 0; font-size: 15px; line-height: 1.25; color: #fff; white-space: nowrap; }
+.recs .key dd { color: var(--amber); }
 .nextgame { background: var(--panel); border: 2px solid var(--line); border-radius: 22px; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .matchup { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 4vw, 30px); width: 100%; }
 .mt { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1 1 0; text-align: center; }
@@ -527,6 +539,19 @@ button.card:hover { transform: translateY(-4px); }
 .sb-dia rect.on { fill: #ffd43b; stroke: #fff; filter: drop-shadow(0 0 4px #ffd43b); }
 .sb-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 14px; max-width: 1000px; margin: 3px auto 0; font-family: var(--fb); font-size: 13px; color: #b9a56d; white-space: nowrap; }
 .sb-foot b { color: #fff; font-weight: 400; }
+/* 맞대결 줄: 투수(왼쪽)와 타자(오른쪽) 둘 다, 첫 줄 능력치 · 둘째 줄 이번 시즌 기록. 줄이 넘치면 말줄임표로 자른다 (줄 수가 늘면 경기장이 좁아진다) */
+.sb-foot.mu { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0 12px; }
+.mu p { margin: 0; line-height: 1.38; overflow: hidden; text-overflow: ellipsis; }
+.mu em { font-style: normal; margin-right: 5px; }
+.mu p:first-child b { margin-right: 8px; }
+.mu p:first-child span { color: #9fb0e6; }
+.mu p + p b { color: var(--amber); }
+.mu-b { text-align: right; }
+@media (min-width: 900px) and (min-height: 600px) { .sb-foot.mu { font-size: 15px; } }   /* 넓은 화면에서는 조금 크게 */
+@media (max-width: 620px) and (orientation: portrait) {   /* 세로 휴대폰: 투수 두 줄 아래에 타자 두 줄 */
+  .sb-foot.mu { grid-template-columns: minmax(0, 1fr) auto; row-gap: 3px; }
+  .mu-p { grid-area: 1 / 1; } .mu .sb-spd { grid-area: 1 / 2; align-self: start; } .mu-b { grid-area: 2 / 1 / 3 / 3; text-align: left; }
+}
 .sb-spd { font-family: var(--fl); font-weight: 900; color: #7dff9b; }
 
 .stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
@@ -569,6 +594,10 @@ button.card:hover { transform: translateY(-4px); }
 .song-chip { position: absolute; left: 50%; top: 46px; transform: translateX(-50%); max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0; pointer-events: none; background: rgba(10, 16, 38, .82); border: 2px solid var(--c, var(--amber)); border-radius: 999px; padding: 3px 14px; font-size: 14px; color: #fff; }
 .song-chip.show { animation: songchip 5s forwards; }
 @media (min-width: 900px) { .song-chip { top: 10px; } }
+/* 경기에서는 맞대결 줄이 전광판에 있어 경기장 왼쪽 위가 비어 있다: 응원가 제목을 그 자리(메뉴 버튼 옆)로 올려, 전광판이 높아진 만큼 타자의 헬멧에서 멀어지게 한다 */
+@media (max-width: 899px) { #scr-game.mu-on .song-chip { left: 12px; top: 10px; transform: none; max-width: calc(100% - 96px); } #scr-game.mu-on .song-chip.show { animation-name: songchipL; } }
+@media (max-height: 600px) and (orientation: portrait) { #scr-game.mu-on .song-chip { display: none; } }   /* 아주 작은 세로 화면: 제목이 타자의 헬멧에 닿는다. 노래는 그대로 나오고 제목만 숨긴다 */
+@keyframes songchipL { 0% { opacity: 0; transform: translateY(-6px); } 6%, 82% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }
 @keyframes songchip { 0% { opacity: 0; transform: translate(-50%, -6px); } 6%, 82% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 0); } }
 .timing.good { color: #10162f; background: #ffd43b; } .timing.bad { color: #ffb3b3; }
 .banner {
