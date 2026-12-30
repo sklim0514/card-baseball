@@ -156,6 +156,62 @@ const Cloud = (() => {
     throw docError(r);
   }
 
-  const api = { enabled, user, normId, validId, signUp, signIn, signOut, load, store, onSessionEnd: null };
+  /* ----- 선물함: gifts/all (모두에게 주는 선물), gifts/{고유번호} (한 사람에게 주는 선물) -----
+     문서 하나에 선물 목록을 글(json)로 담는다. 적는 것은 관리자만, 읽는 것은 받는 사람과 관리자만 — 서버 규칙이 지킨다.
+     게임은 남의 저장을 고치지 않는다: 받는 사람의 기기가 자기 선물함을 읽고, 자기 저장에 코인을 더한다 */
+  const docsUrl = () => `${STORE}/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents`;
+  const giftUrl = (who) => `${docsUrl()}/gifts/${encodeURIComponent(who)}`;
+  // who 의 선물 목록 → { list: [...], rev: 서버가 매긴 판 번호 }  (문서가 아직 없으면 빈 목록)
+  async function gifts(who) {
+    if (!ses) throw new CloudError('session');
+    const r = await withToken((t) => call(giftUrl(who), { headers: { Authorization: 'Bearer ' + t } }));
+    if (r.status === 404) return { list: [], rev: null };
+    if (!r.ok || !r.body) throw docError(r);
+    let list = [];
+    try { list = JSON.parse(r.body.fields.json.stringValue); } catch (e) { list = []; }
+    return { list: Array.isArray(list) ? list : [], rev: r.body.updateTime || null };
+  }
+  // 관리자: who 의 선물 목록을 바꿔 적는다. rev 는 방금 읽은 판 번호 (그 사이 달라졌으면 'conflict')
+  async function putGifts(who, list, rev) {
+    if (!ses) throw new CloudError('session');
+    const q = ['v', 'updatedAt', 'json'].map((f) => 'updateMask.fieldPaths=' + f).join('&')
+      + (rev ? '&currentDocument.updateTime=' + encodeURIComponent(rev) : '&currentDocument.exists=false');
+    const body = JSON.stringify({ fields: { v: { integerValue: '1' }, updatedAt: { integerValue: String(Date.now()) }, json: { stringValue: JSON.stringify(list) } } });
+    const r = await withToken((t) => call(giftUrl(who) + '?' + q, { method: 'PATCH', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body }));
+    if (r.ok && r.body && r.body.updateTime) return r.body.updateTime;
+    if (r.status === 400 || r.status === 404 || r.status === 409 || r.status === 412) throw new CloudError('conflict', r.msg);
+    throw docError(r);
+  }
+  // 관리자: 저장 문서를 찾는다 (읽기만 한다). 서버 규칙이 관리자에게만 허락한다
+  async function query(structuredQuery) {
+    if (!ses) throw new CloudError('session');
+    const r = await withToken((t) => call(docsUrl() + ':runQuery', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ structuredQuery }),
+    }));
+    if (!r.ok || !Array.isArray(r.body)) throw docError(r);
+    return r.body.filter((x) => x && x.document).map((x) => x.document);
+  }
+  const str = (f) => (f && typeof f.stringValue === 'string' ? f.stringValue : '');
+  const brief = (d) => ({ uid: String(d.name || '').split('/').pop(), id: str(d.fields && d.fields.id), nick: str(d.fields && d.fields.nick), updatedAt: Number(d.fields && d.fields.updatedAt && d.fields.updatedAt.integerValue) || 0 });
+  // 아이디로 한 사람 → { uid, id, nick, updatedAt, save } | null
+  async function findSave(rawId) {
+    const id = normId(rawId);
+    if (!validId(id)) throw new CloudError('bad-id');
+    const docs = await query({ from: [{ collectionId: 'saves' }], where: { fieldFilter: { field: { fieldPath: 'id' }, op: 'EQUAL', value: { stringValue: id } } }, limit: 1 });
+    if (!docs.length) return null;
+    let save = null;
+    try { save = JSON.parse(docs[0].fields.json.stringValue); } catch (e) { save = null; }
+    return Object.assign(brief(docs[0]), { save });
+  }
+  // 최근에 저장한 사람들 (아이디·닉네임·마지막 저장 시각만 받아 온다)
+  async function listSaves(n) {
+    const docs = await query({
+      from: [{ collectionId: 'saves' }], select: { fields: [{ fieldPath: 'id' }, { fieldPath: 'nick' }, { fieldPath: 'updatedAt' }] },
+      orderBy: [{ field: { fieldPath: 'updatedAt' }, direction: 'DESCENDING' }], limit: n,
+    });
+    return docs.map(brief);
+  }
+
+  const api = { enabled, user, normId, validId, signUp, signIn, signOut, load, store, gifts, putGifts, findSave, listSaves, onSessionEnd: null };
   return api;
 })();

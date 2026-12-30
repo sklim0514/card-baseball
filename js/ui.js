@@ -441,7 +441,7 @@ const UI = (() => {
       <section class="hero" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
         <div class="hero-txt"><p class="kicker">시즌 ${st.league.season} · 현재 ${me.rank}위</p><h2>${esc(t.full)}</h2>
           <p class="rec"><b>${me.w}</b>승 <b>${me.l}</b>패 <b>${me.d}</b>무</p>
-          <div class="hero-btns"><button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button><button type="button" class="song-btn" data-act="cast">중계 설정</button></div></div>
+          <div class="hero-btns"><button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button><button type="button" class="song-btn" data-act="cast">중계 설정</button>${Store.user() ? '<button type="button" class="song-btn gift-btn" data-act="gifts">선물함<i class="gift-n" hidden></i></button>' : ''}</div></div>
         <canvas id="heroArt" width="560" height="270" aria-hidden="true"></canvas>
       </section>
       <div class="menu">
@@ -876,14 +876,202 @@ const UI = (() => {
   async function gifts() {
     if (!Store.settled() || current !== 'scr-lobby' || !$('#modal').hidden) return;
     const shown = benchGift(); if (shown) await shown;
-    coinGift();
+    const shown2 = coinGift(); if (shown2) await shown2;
+    inboxCheck();
+  }
+  /* ---------- 선물함: 관리자가 보낸 선물을 수령 버튼으로 받는다 ---------- */
+  const nf = (n) => n.toLocaleString('ko-KR');
+  let giftShown = '';   // 이미 한 번 띄워 보여 준 선물들 (로비에 올 때마다 다시 띄우지 않게)
+  function giftBadge() { const b = $('.gift-n'); if (!b) return; const n = Store.pendingGifts().length; b.textContent = n; b.hidden = !n; }
+  // 로비에 왔을 때: 서버의 선물함을 확인한다 (1분에 한 번). 새 선물이 있으면 선물함을 띄운다
+  async function inboxCheck(tries) {
+    giftBadge();
+    const r = await Store.checkGifts(false);
+    if (!r || current !== 'scr-lobby') return;
+    // 접속하자마자 로비에 오면 서버의 게임을 아직 확인하는 중일 수 있다: 조금 뒤에 다시 본다
+    if (r.wait) { if ((tries || 0) < 5) setTimeout(() => { if (current === 'scr-lobby') inboxCheck((tries || 0) + 1); }, 3000); return; }
+    giftBadge();
+    if (r.cut > 0) {
+      topbar('#lobbyBar', { install: true });
+      if ($('#modal').hidden) await modal(`<p class="kicker">코인 조정</p><h3>코인이 ${nf(r.cut)}개 줄었어요</h3><p class="inst">관리자가 코인을 조정했어요.</p>
+        <div class="modal-actions"><button type="button" class="btn" data-v="ok">확인</button></div>`);
+    }
+    const key = r.pending.map((g) => g.id).join();
+    if (r.pending.length && key !== giftShown && current === 'scr-lobby' && $('#modal').hidden) { giftShown = key; giftBox(); }
+  }
+  // 로비의 선물함 버튼: 서버를 바로 확인하고 연다
+  async function giftOpen() {
+    await Store.checkGifts(true);
+    giftBadge(); giftShown = Store.pendingGifts().map((g) => g.id).join();
+    if ($('#modal').hidden) giftBox();
+  }
+  function giftBox() {
+    const day = (t) => (t ? ' · ' + new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' }) : '');
+    return modal('', (box) => {
+      const paint = (got) => {
+        const list = Store.pendingGifts();
+        box.innerHTML = `<p class="kicker">선물함</p><h3>${got ? `코인 ${nf(got)}개를 받았어요!` : list.length ? '선물이 도착했어요!' : '받을 선물이 없어요'}</h3>
+          ${list.length ? `<ul class="gift-list">${list.map((g) => `<li><div><b>${esc(g.title)}</b><em><i class="coin"></i>코인 ${nf(g.coins)}${day(g.at)}</em></div><button type="button" class="btn small" data-claim="${esc(g.id)}">수령</button></li>`).join('')}</ul>`
+    : `<p class="inst">${got ? '선물을 모두 받았어요.' : '새 선물이 오면 여기에서 받을 수 있어요.'}</p>`}
+          <div class="modal-actions">${list.length > 1 ? '<button type="button" class="btn" data-claim="*">모두 받기</button>' : ''}<button type="button" class="btn${list.length ? ' ghost' : ''}" data-v="">닫기</button></div>`;
+      };
+      box.onclick = (e) => {
+        const b = e.target.closest('[data-claim]'); if (!b) return;
+        const ids = b.dataset.claim === '*' ? Store.pendingGifts().map((g) => g.id) : [b.dataset.claim];
+        let sum = 0;
+        ids.forEach((id) => { const g = Store.claimGift(id); if (g) sum += g.coins; });
+        if (sum) { Sfx.coin(); if (current === 'scr-lobby') topbar('#lobbyBar', { install: true }); giftBadge(); }
+        paint(sum);
+      };
+      paint(0);
+    });
+  }
+  /* ---------- 관리자: 다른 사람에게 선물 보내기 ----------
+     관리자는 남의 저장을 읽기만 하고(사람 찾기), 선물은 서버의 선물함에 적는다. 받는 사람의 기기가 그것을 읽어 간다.
+     서버 규칙이 이것을 허락해야 하므로, 규칙이 아직 예전 것이면 붙여 넣을 규칙을 보여 준다 */
+  const RULES = (uid) => `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 관리자 계정 (따옴표 안은 관리자의 "사용자 UID")
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == '${uid}';
+    }
+    // 저장 문서: 본인만 읽고 쓴다. 관리자는 읽기만 한다
+    match /saves/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['v', 'updatedAt', 'id', 'nick', 'json'])
+        && request.resource.data.json is string
+        && request.resource.data.json.size() < 200000;
+    }
+    // 선물함: gifts/all 은 모두에게, gifts/{uid} 는 그 사람에게 주는 선물. 관리자만 적는다
+    match /gifts/{who} {
+      allow read: if request.auth != null && (who == 'all' || who == request.auth.uid || isAdmin());
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['v', 'updatedAt', 'json'])
+        && request.resource.data.json is string
+        && request.resource.data.json.size() < 50000;
+    }
+  }
+}`;
+  function adminGifts() {
+    const u = Store.user();
+    if (!u || !Store.isAdmin()) return null;
+    const ERR = { network: '인터넷 연결을 확인해 주세요', session: '다시 로그인해 주세요', busy: '오늘 서버 사용량이 다 찼어요. 내일 다시 해 주세요', 'bad-id': '아이디는 영문 소문자, 숫자, 밑줄로 4~16자예요', 'bad-amount': `코인은 1부터 ${nf(Store.GIFT_MAX)}까지의 숫자로 넣어 주세요` };
+    const when = (t) => (t ? new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-');
+    let to = 'all', who = null, people = null, sent = [], msg = '', bad = false, denied = false, showRules = false, busy = false, ask = null;
+    const draft = { fid: '', title: '', coins: '' };
+    return modal('', (box) => {
+      const target = () => (to === 'all' ? 'all' : who && who.uid);
+      const rulesHTML = () => `<p class="inst">${denied ? '아직 서버 규칙이 바뀌지 않아서 선물을 보낼 수 없어요. ' : ''}<b>Firebase 콘솔 → Firestore Database → 규칙</b>에 아래 내용을 통째로 붙여 넣고 <b>게시</b>를 눌러 주세요. 관리자 고유번호는 이미 들어 있어요.</p>
+        <textarea class="rules" readonly rows="7" aria-label="서버 규칙">${esc(RULES(u.uid))}</textarea>
+        <div class="modal-actions"><button type="button" class="btn" data-copy>규칙 복사하기</button>${denied ? '<button type="button" class="btn ghost" data-retry>다시 확인</button>' : '<button type="button" class="btn ghost" data-rules>규칙 닫기</button>'}</div>`;
+      const oneHTML = () => (who
+        ? `<p class="admin-now"><b class="who">${esc(who.nick || who.id)}</b> <em>${esc(who.id)}</em> · 지금 코인 <b>${nf(who.coins)}</b> <button type="button" class="btn small ghost" data-other>다른 사람</button></p>
+           <p class="note">코인은 그 사람이 마지막으로 저장한 때(${when(who.updatedAt)})의 것이에요.</p>`
+        : `<form class="nick-form" data-form="find" novalidate><label class="fld"><span>받는 사람 아이디</span><input name="fid" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="16" value="${esc(draft.fid)}"></label><button type="submit" class="btn small">찾기</button></form>
+           ${people ? `<ul class="pick-list sub-list who-list">${people.map((p) => `<li><button type="button" data-who="${esc(p.id)}"><b>${esc(p.nick || p.id)}</b><em>${esc(p.id)} · 마지막 저장 ${when(p.updatedAt)}</em></button></li>`).join('') || '<li class="note">아직 가입한 사람이 없어요.</li>'}</ul>` : '<div><button type="button" class="btn small ghost" data-people>사람 목록 보기</button></div>'}`);
+      const coinTxt = (n) => (n > 0 ? `코인 ${nf(n)}개` : `코인 ${nf(-n)}개 줄이기`);
+      const formHTML = () => (ask
+        ? `<div class="sub-ask"><p><b>${esc(to === 'all' ? '모두' : who.nick || who.id)}</b>에게 <b>${coinTxt(ask.coins)}</b></p><p class="inst">${ask.coins > 0 ? `"${esc(ask.title || '관리자 선물')}" 선물을 보낼까요? 받는 사람이 선물함에서 <b>수령</b>을 눌러 받아요.` : '코인을 줄일까요? 그 사람이 다음에 로비에 올 때 바로 줄어들어요.'}</p>
+            <div class="modal-actions"><button type="button" class="btn ghost" data-no>취소</button><button type="button" class="btn" data-yes${busy ? ' disabled' : ''}>${ask.coins > 0 ? '보내기' : '줄이기'}</button></div></div>`
+        : `<form class="gift-form" data-form="send" novalidate>
+            <label class="fld"><span>선물 이름</span><input name="gtitle" type="text" autocomplete="off" maxlength="20" placeholder="${to === 'all' ? '새해 기념 선물' : '관리자 선물'}" value="${esc(draft.title)}"></label>
+            <label class="fld"><span>코인</span><input name="gcoins" type="text" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="200" value="${esc(draft.coins)}"></label>
+            <div class="modal-actions"><button type="submit" class="btn">${to === 'all' ? '모두에게 보내기' : '선물 보내기'}</button>${to === 'one' ? '<button type="button" class="btn ghost" data-cut>코인 줄이기</button>' : ''}</div></form>`);
+      const sentHTML = () => `<section class="admin"><p class="kicker">${to === 'all' ? '모두에게 보낸 선물' : '이 사람에게 보낸 선물'}</p>
+        ${sent.length ? `<ul class="gift-list">${sent.map((g) => `<li><div><b>${esc(g.title)}</b><em>${g.coins > 0 ? '코인 ' + nf(g.coins) : '코인 −' + nf(-g.coins)} · ${when(g.at)}${to === 'one' ? (who.taken.includes(g.id) ? ' · 받음' : ' · 아직 안 받음') : ''}</em></div><button type="button" class="btn small ghost" data-recall="${esc(g.id)}">거두기</button></li>`).join('')}</ul>`
+    : `<p class="note">${busy ? '불러오는 중이에요…' : '보낸 선물이 없어요.'}</p>`}</section>`;
+      const paint = () => {
+        const ready = to === 'all' || who;
+        box.innerHTML = `<h3>선물 보내기</h3>
+          ${denied || showRules ? rulesHTML() : `
+          <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${to === 'all'}" data-to="all">모두에게</button><button type="button" role="tab" aria-selected="${to === 'one'}" data-to="one">한 사람에게</button></div>
+          ${to === 'one' ? oneHTML() : '<p class="inst">가입한 모든 사람의 선물함에 들어가요. 각자 <b>수령</b>을 눌러 받아요.</p>'}
+          ${ready ? formHTML() : ''}`}
+          <p class="auth-msg${bad ? ' bad' : ''}" role="status"${msg ? '' : ' hidden'}>${esc(msg)}</p>
+          ${!denied && !showRules && ready ? sentHTML() : ''}
+          <div class="modal-actions">${denied || showRules ? '' : '<button type="button" class="btn small ghost" data-rules>서버 규칙 보기</button>'}<button type="button" class="btn ghost" data-v="">닫기</button></div>`;
+      };
+      const say = (t, isBad) => { msg = t; bad = !!isBad; };
+      const oops = (e) => { if (e && e.code === 'denied') { denied = true; msg = ''; } else say(ERR[e && e.code] || '서버와 연결하지 못했어요. 잠시 뒤에 다시 해 주세요', true); };
+      // 지금 고른 받는 사람(또는 모두)에게 보낸 선물 목록을 다시 읽는다
+      const load = async () => {
+        const tg = target(); sent = [];
+        if (!tg) return paint();
+        busy = true; paint();
+        try { const list = await Store.adminGifts(tg); if (target() === tg) { sent = list; denied = false; } } catch (e) { oops(e); }
+        busy = false; paint();
+      };
+      const find = async (id) => {
+        say('찾는 중이에요…'); paint();
+        try {
+          const r = await Store.adminFind(id);
+          if (!r) say('그 아이디로 저장된 게임이 없어요', true); else { who = r; ask = null; say(''); }
+        } catch (e) { oops(e); }
+        if (who) load(); else paint();
+      };
+      const listPeople = async () => {
+        say('불러오는 중이에요…'); paint();
+        try { people = await Store.adminList(); say(''); } catch (e) { oops(e); }
+        paint();
+      };
+      const askSend = (sign) => {
+        const t = draft.coins.replace(/[,\s]/g, ''), n = Number(t);
+        if (!/^\d{1,9}$/.test(t) || !n || n > Store.GIFT_MAX) { say(ERR['bad-amount'], true); return paint(); }
+        ask = { coins: sign * n, title: draft.title.trim() }; say(''); paint();
+      };
+      const send = async () => {
+        if (!ask || busy) return;
+        const a = ask, tg = target();
+        busy = true; paint();
+        try {
+          await Store.adminSend(tg, a.coins, a.title);
+          Sfx.coin(); ask = null; draft.title = ''; draft.coins = '';
+          say(a.coins > 0 ? `${to === 'all' ? '모두' : who.nick || who.id}에게 코인 ${nf(a.coins)}개를 보냈어요` : `코인 ${nf(-a.coins)}개를 줄이도록 해 두었어요`);
+        } catch (e) { oops(e); }
+        busy = false; load();
+      };
+      const recall = async (id) => {
+        const tg = target();
+        try { await Store.adminRecall(tg, id); say('선물을 거뒀어요'); } catch (e) { oops(e); }
+        load();
+      };
+      const copyRules = async () => {
+        const ta = $('.rules', box);
+        try { await navigator.clipboard.writeText(ta.value); say('규칙을 복사했어요. 콘솔에 붙여 넣고 게시를 눌러 주세요'); }
+        catch (e) { ta.focus(); ta.select(); say('위 글을 모두 선택했어요. 길게 눌러(또는 Ctrl+C로) 복사해 주세요'); }
+        paint();
+      };
+      box.addEventListener('input', (e) => { const n = e.target.name; if (n === 'fid') draft.fid = e.target.value; if (n === 'gtitle') draft.title = e.target.value; if (n === 'gcoins') draft.coins = e.target.value; });
+      box.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (e.target.dataset.form === 'find') find(draft.fid); else if (e.target.dataset.form === 'send') askSend(1);
+      });
+      box.onclick = (e) => {
+        const hit = (k) => e.target.closest(`[data-${k}]`);
+        let b;
+        if ((b = hit('to'))) { if (b.dataset.to !== to) { to = b.dataset.to; ask = null; say(''); Sfx.click(); load(); } }
+        else if (hit('people')) listPeople();
+        else if ((b = hit('who'))) find(b.dataset.who);
+        else if (hit('other')) { who = null; ask = null; sent = []; say(''); paint(); }
+        else if (hit('cut')) askSend(-1);
+        else if (hit('yes')) send();
+        else if (hit('no')) { ask = null; paint(); }
+        else if ((b = hit('recall'))) recall(b.dataset.recall);
+        else if (hit('copy')) copyRules();
+        else if (hit('retry')) { denied = false; say(''); load(); }
+        else if (hit('rules')) { showRules = !showRules; say(''); paint(); }
+      };
+      load();
+    });
   }
   // 코인 선물 (Claude 안에서 열었을 때만 한 번)
   function coinGift() {
-    if (st.coinGift || current !== 'scr-lobby' || !$('#modal').hidden) return;
-    const n = Store.giftCoins(); if (!n) return;
+    if (st.coinGift || current !== 'scr-lobby' || !$('#modal').hidden) return null;
+    const n = Store.giftCoins(); if (!n) return null;
     topbar('#lobbyBar', { install: true }); Sfx.coin();
-    modal(`<p class="kicker">코인 선물</p><h3>코인 ${n.toLocaleString('ko-KR')}개를 받았어요!</h3>
+    return modal(`<p class="kicker">코인 선물</p><h3>코인 ${n.toLocaleString('ko-KR')}개를 받았어요!</h3>
       <p class="inst"><b>상점</b>에서 선수팩을 사거나, <b>선수단</b>에서 선수 능력치를 올리는 데 쓸 수 있어요.</p>
       <div class="modal-actions"><button type="button" class="btn" data-v="ok">확인</button></div>`);
   }
@@ -1072,7 +1260,8 @@ const UI = (() => {
       <p class="admin-now">지금 코인 <b class="adm-coins">${num(st.coins)}</b></p>
       <div class="admin-btns">${[-10000, -1000, 1000, 10000].map((d) => `<button type="button" class="btn small ghost" data-coin="${d}">${d > 0 ? '+' : '−'}${num(Math.abs(d))}</button>`).join('')}</div>
       <form class="nick-form coin-form" novalidate><label class="fld"><span>코인 수 직접 정하기</span><input name="acoins" type="text" inputmode="numeric" autocomplete="off" maxlength="8" value="${st.coins}"></label>
-        <button type="submit" class="btn small">정하기</button></form></section>`;
+        <button type="submit" class="btn small">정하기</button></form>
+      <button type="button" class="btn small" data-v="gifts">다른 사람에게 선물 보내기</button></section>`;
     const v = await modal(`<h3>계정</h3>
       <dl class="acct"><dt>아이디</dt><dd>${esc(u.id)}</dd><dt>저장</dt><dd>${SYNC_TXT[Store.status()] || '-'}</dd></dl>
       <form class="nick-form" novalidate><label class="fld"><span>닉네임</span><input name="anick" type="text" autocomplete="nickname" maxlength="10" value="${esc(st.nick)}" placeholder="2~10자"></label>
@@ -1108,6 +1297,7 @@ const UI = (() => {
     });
     if (v === 'logout') return logout();
     if (v === 'reset') return askReset();
+    if (v === 'gifts') return adminGifts();
   }
   async function logout() {
     toast('로그아웃하는 중이에요');
@@ -1162,6 +1352,7 @@ const UI = (() => {
       if (act && act.dataset.act === 'cast') { Sfx.unlock(); Sfx.click(); castPanel(); }
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
       if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }
+      if (act && act.dataset.act === 'gifts') { Sfx.unlock(); Sfx.click(); giftOpen(); }
       if (act && act.dataset.act === 'install') { Sfx.unlock(); Sfx.click(); install(); }
       if (e.target.id === 'btnReset') askReset();
     });

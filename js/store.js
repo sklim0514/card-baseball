@@ -14,6 +14,7 @@ const Store = (() => {
     league: null, game: null, sound: true,
     benchGift: false, // 후보 선수 선물(후보 타자 2명 · 후보 투수 2명)을 받았는지
     coinGift: false,  // Claude 안(아티팩트)에서 주는 코인 선물을 받았는지
+    giftsTaken: [],   // 선물함에서 이미 받은 선물의 id (같은 선물을 두 번 받지 않게)
   });
   let state = fresh();
   // 로그인 방식(서버 저장)을 쓰는지. 설정이 비어 있거나 Claude 안이면 예전처럼 이 기기에 저장한다
@@ -52,6 +53,96 @@ const Store = (() => {
     state.coins = Math.max(0, Math.min(COIN_MAX, n)); save(true);
     return true;
   }
+
+  /* ----- 선물함 -----
+     관리자가 서버의 선물함(gifts/all 은 모두에게, gifts/{고유번호} 는 한 사람에게)에 선물을 적어 두면,
+     받는 사람의 기기가 로비에서 그것을 읽어 온다. 코인이 든 선물은 "수령"을 눌러야 들어오고,
+     코인을 줄이는 조정(한 사람에게만 보낼 수 있다)은 읽는 즉시 반영한다. 받은 선물의 id 는 저장에 적어 둔다 */
+  const GIFT_KEEP = 30, GIFT_MAX = 1000000;   // 문서 하나에 남겨 두는 선물 수 (넘치면 오래된 것부터 사라진다), 선물 하나의 코인 한도
+  let inbox = { uid: '', all: [], mine: [], at: 0 };   // 마지막으로 읽어 온 선물함 (누구 것인지도 적어 둔다)
+  function cleanGift(g) {
+    if (!g || typeof g.id !== 'string' || !g.id || g.id.length > 40) return null;
+    const coins = Math.round(Number(g.coins));
+    if (!Number.isFinite(coins) || !coins || Math.abs(coins) > GIFT_MAX) return null;
+    return { id: g.id, coins, title: String(g.title == null ? '' : g.title).slice(0, 20), at: Number(g.at) || 0 };
+  }
+  const cleanList = (a) => a.map(cleanGift).filter(Boolean);
+  // 아직 받지 않은 선물 (새것부터)
+  function pendingGifts() {
+    const u = online() ? Cloud.user() : null;
+    if (!u || inbox.uid !== u.uid) return [];
+    const taken = new Set(state.giftsTaken || []);
+    return inbox.all.concat(inbox.mine).filter((g) => g.coins > 0 && !taken.has(g.id)).sort((a, b) => b.at - a.at);
+  }
+  // 선물함을 서버에서 읽어 온다 (1분에 한 번만, force 면 바로)
+  // → { pending: 받을 선물들, cut: 이번에 줄어든 코인 } | { wait: true } (아직 서버의 게임을 확인하는 중이다) | null (읽지 못했다)
+  let giftTry = 0;   // 마지막으로 서버에 물어본 때 (읽지 못했을 때도 1분은 쉰다: 서버 규칙이 예전 것이면 매번 거절당하니까)
+  async function checkGifts(force) {
+    const u = online() ? Cloud.user() : null;
+    if (!u || !state.team) return null;
+    if (!meta || !pulled) return { pending: [], cut: 0, wait: true };
+    if (!force && inbox.uid === u.uid && Date.now() - inbox.at < 60000) return { pending: pendingGifts(), cut: 0 };
+    if (!force && Date.now() - giftTry < 60000) return null;
+    giftTry = Date.now();
+    let all, mine;
+    try { [all, mine] = await Promise.all([Cloud.gifts('all'), Cloud.gifts(u.uid)]); } catch (e) { return null; }
+    const still = Cloud.user();
+    if (!still || still.uid !== u.uid || !meta) return null;
+    inbox = { uid: u.uid, all: cleanList(all.list).filter((g) => g.coins > 0), mine: cleanList(mine.list), at: Date.now() };
+    const taken = new Set(state.giftsTaken || []);
+    let cut = 0, changed = false;
+    inbox.mine.forEach((g) => {
+      if (g.coins > 0 || taken.has(g.id)) return;
+      const before = state.coins;
+      state.coins = Math.max(0, state.coins + g.coins); cut += before - state.coins;
+      taken.add(g.id); changed = true;
+    });
+    // 선물함에서 사라진 선물의 id 는 더 기억할 필요가 없다
+    const live = new Set(inbox.all.concat(inbox.mine).map((g) => g.id));
+    const next = [...taken].filter((id) => live.has(id));
+    if (changed || next.length !== (state.giftsTaken || []).length) { state.giftsTaken = next; save(true); }
+    return { pending: pendingGifts(), cut };
+  }
+  // 선물 하나를 받는다 (수령 버튼) → 받은 선물 | null
+  function claimGift(id) {
+    const g = pendingGifts().find((x) => x.id === id);
+    if (!g || !meta) return null;
+    state.coins = Math.min(COIN_MAX, state.coins + g.coins);
+    state.giftsTaken = (state.giftsTaken || []).concat(id); save(true);
+    return g;
+  }
+  /* 관리자가 하는 일: 사람 찾기(읽기만), 선물 보내기 · 거두기.  who 는 'all' 또는 받는 사람의 고유번호 */
+  function adminOnly() { if (!isAdmin()) throw fail('denied'); }
+  const whoOK = (who) => typeof who === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(who);
+  async function adminFind(id) {
+    adminOnly();
+    const r = await Cloud.findSave(id);
+    if (!r) return null;
+    const sv = r.save || {};
+    return { uid: r.uid, id: r.id, nick: r.nick, updatedAt: r.updatedAt, coins: Number(sv.coins) || 0, team: sv.team || null, taken: Array.isArray(sv.giftsTaken) ? sv.giftsTaken : [] };
+  }
+  async function adminList() { adminOnly(); return Cloud.listSaves(100); }
+  async function adminGifts(who) { adminOnly(); if (!whoOK(who)) throw fail('rejected'); return cleanList((await Cloud.gifts(who)).list).sort((a, b) => b.at - a.at); }
+  // 목록을 읽고 고쳐서 다시 적는다. 그 사이 목록이 달라졌으면 한 번 더 해 본다
+  async function editGifts(who, change) {
+    adminOnly();
+    if (!whoOK(who)) throw fail('rejected');
+    for (let i = 0; ; i++) {
+      const cur = await Cloud.gifts(who);
+      try { await Cloud.putGifts(who, change(cleanList(cur.list)).slice(-GIFT_KEEP), cur.rev); return; }
+      catch (e) { if (e.code !== 'conflict' || i) throw e; }
+    }
+  }
+  // 선물을 보낸다. coins 가 0보다 작으면 코인을 줄이는 조정이고, 한 사람에게만 보낼 수 있다 → 보낸 선물
+  async function adminSend(who, coins, title) {
+    coins = Math.round(Number(coins));
+    if (!Number.isFinite(coins) || !coins || Math.abs(coins) > GIFT_MAX || (who === 'all' && coins < 0)) throw fail('bad-amount');
+    const g = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), coins, title: String(title || '').trim().slice(0, 20) || (coins > 0 ? '관리자 선물' : '코인 조정'), at: Date.now() };
+    await editGifts(who, (list) => list.concat(g));
+    return g;
+  }
+  // 보낸 선물을 거둔다 (아직 받지 않은 사람은 더 받을 수 없게 된다)
+  async function adminRecall(who, id) { await editGifts(who, (list) => list.filter((g) => g.id !== id)); }
 
   /* ----- 로그인 계정의 서버 저장 -----
      서버에 있는 저장이 기준이다. 이 기기에는 사본을 두어, 인터넷이 잠깐 끊겨도 경기가 이어지고
@@ -204,7 +295,7 @@ const Store = (() => {
     clearTimeout(pushTimer); pushTimer = 0;
     Cloud.signOut();
     try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SYNC_KEY); } catch (e) { /* 무시 */ }
-    state = fresh(); meta = null; pulled = false; fault = '';
+    state = fresh(); meta = null; pulled = false; fault = ''; inbox = { uid: '', all: [], mine: [], at: 0 }; giftTry = 0;
     return true;
   }
   // 계정 창에 보여 줄 저장 상태
@@ -339,6 +430,7 @@ const Store = (() => {
     get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, giftBench, giftCoins, buyPack, setLineup, setStarter,
     online, user: () => (online() ? Cloud.user() : null), ready: () => !online() || !!meta,
     signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick, isAdmin, setCoins, COIN_MAX,
+    checkGifts, pendingGifts, claimGift, adminFind, adminList, adminGifts, adminSend, adminRecall, GIFT_MAX,
     aside: () => (online() && meta ? aside() : null), settleAside,
     onServer: null,     // 서버 것으로 바뀌었을 때 화면이 다시 그리도록
     onSignedOut: null,  // 로그인이 풀렸을 때

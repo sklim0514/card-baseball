@@ -478,6 +478,24 @@ button.card:hover { transform: translateY(-4px); }
 .nick-form { flex-direction: row; align-items: flex-end; }
 .nick-form .fld { flex: 1; }
 .nick-form .btn { flex: 0 0 auto; margin-bottom: 5px; }
+/* 선물함 (받는 사람) · 선물 보내기 (관리자) */
+.gift-btn .gift-n { display: inline-block; min-width: 1.5em; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--amber); color: #1b1400; font-style: normal; font-family: var(--fl); font-weight: 900; font-size: 13px; line-height: 1.5; text-align: center; }
+.gift-list { list-style: none; margin: 0; padding: 0 2px 0 0; display: grid; gap: 6px; max-height: min(42vh, 300px); overflow-y: auto; overscroll-behavior: contain; }
+.gift-list li { display: flex; align-items: center; gap: 10px; background: var(--night2); border-radius: 12px; padding: 7px 10px 7px 12px; }
+.gift-list li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.gift-list b { font-weight: 400; font-size: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gift-list em { font-style: normal; font-size: 12.5px; line-height: 1.3; color: var(--dim); }
+.gift-list .btn { flex: none; }
+.gift-form { display: flex; flex-direction: column; gap: 8px; }
+.pick-list.who-list button { grid-template-columns: minmax(0, 1fr); padding: 6px 12px; }
+.admin-now .who { font-family: inherit; font-weight: 400; font-size: 17px; color: var(--chalk); } .admin-now em { font-style: normal; font-size: 13px; color: var(--dim); }
+.rules { width: 100%; min-width: 0; resize: vertical; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--chalk); background: #0a1026; border: 2px solid var(--line); border-radius: 12px; padding: 8px 10px; white-space: pre; overflow: auto; }
+@media (max-height: 500px) and (orientation: landscape) {   /* 낮은 가로 화면: 목록을 두 줄로 펴고, 창 하나만 움직이게 */
+  .gift-list { max-height: none; overflow: visible; grid-template-columns: 1fr 1fr; }
+  .gift-list li { padding: 5px 8px 5px 10px; }
+  .gift-form { flex-direction: row; flex-wrap: wrap; align-items: flex-end; } .gift-form .fld { flex: 1 1 150px; } .gift-form .modal-actions { margin-top: 0; }
+  .rules { height: 96px; }
+}
 /* 관리자 계정의 코인 조절 */
 .admin { display: flex; flex-direction: column; gap: 8px; border-top: 2px solid var(--line); padding-top: 10px; }
 .admin-now b { font-family: var(--fl); font-weight: 900; font-size: 20px; color: var(--amber); }
