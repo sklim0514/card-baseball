@@ -459,6 +459,7 @@ const UI = (() => {
       hx.save(); hx.translate(280 + (i - 1) * 165, 264); hx.scale(sc, sc);
       Art.cardFigure(hx, c, t, 1.7); hx.restore();
     });
+    gifts();
   }
 
   /* ---------- 선수단 ---------- */
@@ -478,7 +479,7 @@ const UI = (() => {
         <div class="viewsw" role="group" aria-label="보기 방식"><span>보기</span>
           <button type="button" aria-pressed="${!byGrade}" data-view="all">한꺼번에</button><button type="button" aria-pressed="${byGrade}" data-view="grade">등급별</button></div>
       </div>
-      <p class="hint">${tab === 'mine' ? '카드 아래 두 줄은 이번 시즌 기록이에요(하고 있는 경기도 바로 들어가요). 카드를 누르면 더 자세한 기록을 보고, 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
+      <p class="hint">${tab === 'mine' ? '카드 아래 두 줄은 이번 시즌 기록이에요(하고 있는 경기도 바로 들어가요). 카드를 누르면 더 자세한 기록을 보고, 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요. 후보 선수는 경기 중에 <b>교체</b> 버튼으로 넣을 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
       <div class="rost-body" id="grid"></div>`;
     const body = $('#grid');
     // 제목이 붙은 카드 묶음
@@ -497,7 +498,9 @@ const UI = (() => {
       });
     } else if (tab === 'mine') {
       group('선발 라인업', '타자 9명 · 투수 1명', [...st.lineup, st.starter].map(cardById), mineEl);
-      group('후보 선수', `${bench.length}명`, bench, mineEl, '', '후보 선수가 없어요. 상점에서 선수팩을 사면 늘어나요.');
+      const bb = bench.filter((c) => c.kind === 'bat'), bp = bench.filter((c) => c.kind === 'pit');
+      group('후보 타자', `${bb.length}명 · 경기 중에 대타로 넣을 수 있어요`, bb, mineEl, '', '후보 타자가 없어요. 상점에서 선수팩을 사면 늘어나요.');
+      group('후보 투수', `${bp.length}명 · 경기 중에 투수를 바꿀 수 있어요`, bp, mineEl, '', '후보 투수가 없어요. 상점에서 선수팩을 사면 늘어나요.');
     } else {
       group('타자', `${BATTERS.filter(owned).length} / ${BATTERS.length}장`, BATTERS, anyEl);
       group('투수', `${PITCHERS.filter(owned).length} / ${PITCHERS.length}장`, PITCHERS, anyEl);
@@ -514,7 +517,7 @@ const UI = (() => {
         const p = Store.live(id), idx = st.lineup.indexOf(id);
         const role = idx >= 0
           ? `<div class="order"><span>타순 <b>${idx + 1}번</b></span><button type="button" class="btn small ghost" data-ord="-1" ${idx === 0 ? 'disabled' : ''}>앞으로</button><button type="button" class="btn small ghost" data-ord="1" ${idx === 8 ? 'disabled' : ''}>뒤로</button></div>`
-          : bat ? '<div class="order"><span>후보 선수</span><button type="button" class="btn small" data-pick="1">타순에 넣기</button></div>'
+          : bat ? '<div class="order"><span>후보 타자</span><button type="button" class="btn small" data-pick="1">타순에 넣기</button></div>'
             : id === st.starter ? '<div class="order"><span><b>선발 투수</b>로 나가요</span></div>'
               : '<div class="order"><span>후보 투수</span><button type="button" class="btn small" data-starter="1">선발 투수로</button></div>';
         const side = picking
@@ -694,7 +697,10 @@ const UI = (() => {
     const g = liveBox(); if (!g) return null;
     const t = g.teams.indexOf(st.team); if (t < 0) return null;
     const i = g.ros[t].batters.findIndex((b) => b.id === id);
-    return i >= 0 ? g.box.bat[t][i] : g.ros[t].pitcher.id === id ? g.box.pit[t] : null;
+    if (i >= 0) return g.box.bat[t][i];
+    if (g.ros[t].pitcher.id === id) return g.box.pit[t];
+    const gone = (g.box.out ? g.box.out[t] : []).concat(g.box.pre ? g.box.pre[t] : []).find((x) => x.id === id);   // 바뀌어 나간 선수
+    return gone ? gone.row : null;
   }
   // 하고 있는 경기까지 더한 시즌 기록 (기록 화면과 리그 화면의 표에 쓴다. 저장된 기록은 건드리지 않는다)
   function liveLg() {
@@ -731,13 +737,23 @@ const UI = (() => {
   // 경기 결과 화면에 적는 오늘 내 팀의 기록 (시즌 기록에 더한 뒤에 부른다)
   function boxHTML(g) {
     if (!g.box) return '';
-    const t = g.me, lg = st.league, rs = g.ros[t], p = Stats.pit(g.box.pit[t]), sp = Stats.pitOf(lg, st.team, rs.pitcher.id), diff = g.R[t] - g.R[1 - t];
-    const rows = rs.batters.map((b, i) => {
-      const r = Stats.bat(g.box.bat[t][i]), s = Stats.batOf(lg, st.team, b.id);
-      return `<tr><td>${i + 1}</td><td class="l">${esc(b.name)}</td><td>${r.ab}</td><td>${r.h}</td><td>${r.hr}</td><td>${r.rbi}</td><td>${r.r}</td><td>${r.bb}</td><td>${r.so}</td><td class="key">${f3(s.avg)}</td></tr>`;
-    }).join('');
+    const t = g.me, lg = st.league, rs = g.ros[t], box = g.box, diff = g.R[t] - g.R[1 - t];
+    const line = (ord, name, id, row) => {
+      const r = Stats.bat(row), sn = Stats.batOf(lg, st.team, id);
+      return `<tr${ord ? '' : ' class="sub"'}><td>${ord}</td><td class="l">${ord ? '' : '↳ '}${esc(name)}</td><td>${r.ab}</td><td>${r.h}</td><td>${r.hr}</td><td>${r.rbi}</td><td>${r.r}</td><td>${r.bb}</td><td>${r.so}</td><td class="key">${f3(sn.avg)}</td></tr>`;
+    };
+    // 타순마다: 먼저 나온 선수부터, 바뀌어 들어온 선수는 그 아래에 들여 적는다
+    const gone = box.out ? box.out[t] : [];
+    const rows = rs.batters.map((bt, i) => gone.filter((x) => x.slot === i).map((x) => ({ id: x.id, name: Stats.nameOf(st.team, x.id), row: x.row })).concat({ id: bt.id, name: bt.name, row: box.bat[t][i] })
+      .map((x, k) => line(k ? '' : i + 1, x.name, x.id, x.row)).join('')).join('');
+    const pits = (box.pre ? box.pre[t] : []).map((x) => ({ id: x.id, name: Stats.nameOf(st.team, x.id), row: x.row })).concat({ id: rs.pitcher.id, name: rs.pitcher.name, row: box.pit[t] });
+    const got = Stats.decided(box, t, diff);
+    const plines = pits.map((x, k) => {
+      const q = Stats.pit(x.row), sp = Stats.pitOf(lg, st.team, x.id);
+      return `투수 <b>${esc(x.name)}</b> · ${Stats.ip(q.outs)}이닝 ${q.r}실점(${q.er}자책) · 탈삼진 ${q.so} · 볼넷 ${q.bb}${k === got ? (diff > 0 ? ' · 승리 투수' : ' · 패전 투수') : ''} · 시즌 방어율 <b>${f2(sp.era)}</b>`;
+    }).join('<br>');
     return `<div class="tblwrap"><table class="rank stat box"><thead><tr><th>타순</th><th class="l">오늘의 타자</th><th>타수</th><th>안타</th><th>홈런</th><th>타점</th><th>득점</th><th>볼넷</th><th>삼진</th><th>시즌 타율</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="season">투수 <b>${esc(rs.pitcher.name)}</b> · ${Stats.ip(p.outs)}이닝 ${p.r}실점(${p.er}자책) · 탈삼진 ${p.so} · 볼넷 ${p.bb}${diff > 0 ? ' · 승리 투수' : diff < 0 ? ' · 패전 투수' : ''} · 시즌 방어율 <b>${f2(sp.era)}</b>${g.boxPart ? '<br>이어서 한 경기라서 기록지는 이어 한 뒤의 것만 적혔어요.' : ''}</p>`;
+      <p class="season">${plines}${g.boxPart ? '<br>이어서 한 경기라서 기록지는 이어 한 뒤의 것만 적혔어요.' : ''}</p>`;
   }
   function playLeague() {
     if (!st.game) {
@@ -800,6 +816,85 @@ const UI = (() => {
       if (v === 'exit') { Store.save(true); gameOpts = null; return lobby(); }
       return Game.start(gameOpts);
     }
+  }
+  /* ---------- 경기 중 선수 교체: 대타 · 대주자 · 투수 교체 ---------- */
+  async function gameSub() {
+    if (current !== 'scr-game' || !gameOpts || !$('#modal').hidden || !Game.subInfo()) return;
+    Sfx.click(); Game.stop();
+    const done = await subPanel();
+    if (!gameOpts || current !== 'scr-game') return;   // 그 사이 서버 저장을 불러와 경기를 떠났다
+    gameOpts.sub = done; Game.start(gameOpts);
+  }
+  // 바꿨으면 그 내용({ kind, out, in, … }), 그냥 닫았으면 null
+  function subPanel() {
+    const first = Game.subInfo();
+    let tab = first.batting ? 'bat' : 'pit', out = first.batting ? first.cur : -1, pick = null;   // out: 뺄 타자의 타순(아직이면 -1) · pick: 넣을 선수(고르면 한 번 더 묻는다)
+    return modal('', (box, close) => {
+      const paint = () => {
+        const I = Game.subInfo(), lg = st.league;
+        const avg = (q) => f3(Stats.batOf(lg, st.team, q.id, liveRow(q.id)).avg), era = (q) => f2(Stats.pitOf(lg, st.team, q.id, liveRow(q.id)).era);
+        const tag = (i) => (i === I.cur ? ' <i class="tag now">지금 타석</i>' : I.bases.indexOf(i) >= 0 ? ` <i class="tag now">${I.bases.indexOf(i) + 1}루 주자</i>` : '');
+        const grade = (q) => (q.g ? ` <i class="tag">${GRADES[q.g].name}</i>` : '');
+        const batLi = (q) => `<li><button type="button" data-in="${esc(q.id)}"><span class="ord">${q.hand === 'L' ? '좌' : '우'}</span><b>${esc(q.name)}${grade(q)}</b><em>파워 ${q.s[0]} · 수비 ${q.s[1]} · 주력 ${q.s[2]} · 타율 ${avg(q)}</em></button></li>`;
+        const pitLi = (q) => `<li><button type="button" data-in="${esc(q.id)}"><span class="ord">${q.hand === 'L' ? '좌' : '우'}</span><b>${esc(q.name)}${grade(q)}</b><em>구속 ${q.s[0]} · 제구 ${q.s[1]} · 변화 ${q.s[2]} · 방어율 ${era(q)} · ${q.pitches.map((c) => PITCH_TYPES[c].name).join(', ')}</em></button></li>`;
+        let body;
+        if (pick) {
+          const q = (tab === 'pit' ? I.pen : I.bench).find((x) => x.id === pick), from = tab === 'pit' ? I.pitcher : I.batters[out];
+          const what = tab === 'pit' ? '투수를 바꿀까요?' : out === I.cur ? '대타를 낼까요?' : I.bases.indexOf(out) >= 0 ? '대주자를 낼까요?' : '선수를 바꿀까요?';
+          body = `<p class="sub-ask"><b>${esc(from.name)}</b> → <b>${esc(q.name)}</b><br>${what}</p><p class="note">${esc(from.name)} 선수는 이 경기에 다시 나올 수 없어요.</p>
+            <div class="modal-actions"><button type="button" class="btn ghost" data-pick="">다시 고르기</button><button type="button" class="btn" data-swap="1">바꾸기</button></div>`;
+        } else {
+          if (tab === 'pit') {
+            body = `<p class="sub-now">지금 투수 <b>${esc(I.pitcher.name)}</b> · 투구수 ${I.pc}${I.tired > 0 ? ' · <span class="warn">지쳤어요</span>' : ''}</p>`
+              + (I.pen.length ? `<p class="inst">누구를 올릴까요?</p><ol class="pick-list sub-list">${I.pen.map(pitLi).join('')}</ol>` : '<p class="hint">후보 투수가 없어요. 상점에서 선수팩을 사면 늘어나요.</p>');
+          } else if (out < 0) {
+            body = `<p class="inst">누구를 뺄까요?</p><ol class="pick-list sub-list">${I.batters.map((q, i) => `<li><button type="button" data-out="${i}"><span class="ord">${i + 1}</span><b>${esc(q.name)}${tag(i)}</b><em>${esc(q.pos)} · 파워 ${q.s[0]} · 수비 ${q.s[1]} · 주력 ${q.s[2]}</em></button></li>`).join('')}</ol>`;
+          } else {
+            body = `<p class="sub-now">${out + 1}번 <b>${esc(I.batters[out].name)}</b>${tag(out)} 대신 넣을 선수 · <button type="button" class="link" data-out="-1">다른 타자 고르기</button></p>`
+              + (I.bench.length ? `<ol class="pick-list sub-list">${I.bench.map(batLi).join('')}</ol>` : '<p class="hint">후보 타자가 없어요. 상점에서 선수팩을 사면 늘어나요.</p>');
+          }
+          body = `<div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${tab === 'bat'}" data-tab="bat">타자 교체</button><button type="button" role="tab" aria-selected="${tab === 'pit'}" data-tab="pit">투수 교체</button></div>
+            ${body}<p class="note">나간 선수는 이 경기에 다시 나올 수 없어요.</p>
+            <div class="modal-actions"><button type="button" class="btn ghost" data-v="">경기로 돌아가기</button></div>`;
+        }
+        box.innerHTML = `<h3>선수 교체</h3>${body}`;
+      };
+      box.onclick = (e) => {
+        const hit = (k) => e.target.closest(`[data-${k}]`);
+        const tb = hit('tab'), o = hit('out'), inn = hit('in'), pk = hit('pick');
+        if (tb) { tab = tb.dataset.tab; pick = null; Sfx.click(); paint(); }
+        else if (o) { out = +o.dataset.out; Sfx.click(); paint(); }
+        else if (inn) { pick = inn.dataset.in; Sfx.click(); paint(); }
+        else if (pk) { pick = null; Sfx.click(); paint(); }
+        else if (hit('swap')) { const x = Game.sub(tab, pick, out); if (x) { Sfx.click(); Store.save(true); close(x); } else { pick = null; paint(); } }
+      };
+      paint();
+    }, { sticky: true }).then((v) => (v && typeof v === 'object' ? v : null));
+  }
+  // 후보 선수 선물 (한 번만): 로비에 들어올 때 준다
+  // 로비에 들어왔을 때 주는 선물: 후보 선수, 그다음 코인 (창을 하나씩 차례로). 저장해 둔 게임 확인이 끝난 뒤에만 준다
+  async function gifts() {
+    if (!Store.settled() || current !== 'scr-lobby' || !$('#modal').hidden) return;
+    const shown = benchGift(); if (shown) await shown;
+    coinGift();
+  }
+  // 코인 선물 (Claude 안에서 열었을 때만 한 번)
+  function coinGift() {
+    if (st.coinGift || current !== 'scr-lobby' || !$('#modal').hidden) return;
+    const n = Store.giftCoins(); if (!n) return;
+    topbar('#lobbyBar', { install: true }); Sfx.coin();
+    modal(`<p class="kicker">코인 선물</p><h3>코인 ${n.toLocaleString('ko-KR')}개를 받았어요!</h3>
+      <p class="inst"><b>상점</b>에서 선수팩을 사거나, <b>선수단</b>에서 선수 능력치를 올리는 데 쓸 수 있어요.</p>
+      <div class="modal-actions"><button type="button" class="btn" data-v="ok">확인</button></div>`);
+  }
+  function benchGift() {
+    if (st.benchGift || !st.starter || !$('#modal').hidden) return null;
+    const ids = Store.giftBench(); if (!ids.length) return null;
+    const nb = ids.filter((id) => cardById(id).kind === 'bat').length, np = ids.length - nb;
+    Sfx.coin();
+    return modal(`<p class="kicker">새 선수 합류</p><h3>후보 선수가 왔어요!</h3>
+      <p class="inst">${[nb && `후보 타자 <b>${nb}명</b>`, np && `후보 투수 <b>${np}명</b>`].filter(Boolean).join('과 ')}이 팀에 들어왔어요. 경기 중에 <b>교체</b> 버튼을 누르면 대타를 내거나 투수를 바꿀 수 있어요. 투수는 공을 많이 던지면 지치니까, 지치면 바꿔 주세요.</p>
+      <div class="cards gift"></div><div class="modal-actions"><button type="button" class="btn" data-v="ok">확인</button></div>`, (box) => { ids.forEach((id) => $('.gift', box).appendChild(cardEl(id))); });
   }
   function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Cast.set(st.sound); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
   /* ---------- 중계 설정: 켜고 끄기, 캐스터·해설위원 목소리 고르기 ---------- */
@@ -971,10 +1066,18 @@ const UI = (() => {
   async function account() {
     const u = Store.user();
     if (!u || Game.active) return;
+    const num = (n) => n.toLocaleString('ko-KR');
+    // 관리자 계정에만 보이는 코인 조절 (자기 코인을 늘리거나 줄인다)
+    const admin = !Store.isAdmin() ? '' : `<section class="admin"><p class="kicker">관리자 · 코인 조절</p>
+      <p class="admin-now">지금 코인 <b class="adm-coins">${num(st.coins)}</b></p>
+      <div class="admin-btns">${[-10000, -1000, 1000, 10000].map((d) => `<button type="button" class="btn small ghost" data-coin="${d}">${d > 0 ? '+' : '−'}${num(Math.abs(d))}</button>`).join('')}</div>
+      <form class="nick-form coin-form" novalidate><label class="fld"><span>코인 수 직접 정하기</span><input name="acoins" type="text" inputmode="numeric" autocomplete="off" maxlength="8" value="${st.coins}"></label>
+        <button type="submit" class="btn small">정하기</button></form></section>`;
     const v = await modal(`<h3>계정</h3>
       <dl class="acct"><dt>아이디</dt><dd>${esc(u.id)}</dd><dt>저장</dt><dd>${SYNC_TXT[Store.status()] || '-'}</dd></dl>
       <form class="nick-form" novalidate><label class="fld"><span>닉네임</span><input name="anick" type="text" autocomplete="nickname" maxlength="10" value="${esc(st.nick)}" placeholder="2~10자"></label>
         <button type="submit" class="btn small">바꾸기</button></form>
+      ${admin}
       <p class="auth-msg" role="status" hidden></p>
       <div class="modal-actions col"><button type="button" class="btn" data-v="">닫기</button>
         <button type="button" class="btn ghost" data-v="logout">로그아웃</button>
@@ -988,6 +1091,20 @@ const UI = (() => {
         if (n === st.nick) return say('지금 쓰는 닉네임이에요');
         Store.setNick(n); f.elements.anick.value = n; repaintName(); Sfx.click(); say(`닉네임을 ${n}(으)로 바꿨어요`);
       };
+      const cf = $('.coin-form', box);
+      if (cf) {
+        const put = (n) => {
+          if (!Store.setCoins(n)) return say('코인을 바꾸지 못했어요', true);
+          $('.adm-coins', box).textContent = num(st.coins); cf.elements.acoins.value = st.coins; repaintName(); Sfx.coin(); say(`코인을 ${num(st.coins)}개로 맞췄어요`);
+        };
+        box.addEventListener('click', (e) => { const b = e.target.closest('[data-coin]'); if (b) put(st.coins + Number(b.dataset.coin)); });
+        cf.onsubmit = (e) => {
+          e.preventDefault();
+          const t = cf.elements.acoins.value.replace(/[,\s]/g, '');
+          if (!/^\d{1,8}$/.test(t)) return say('0부터 99,999,999까지의 숫자를 넣어 주세요', true);
+          put(Number(t));
+        };
+      }
     });
     if (v === 'logout') return logout();
     if (v === 'reset') return askReset();
@@ -1037,6 +1154,7 @@ const UI = (() => {
       enter();
     };
     $('#gMenu').onclick = gameMenu;
+    $('#gSub').onclick = gameSub;
     document.addEventListener('click', async (e) => {
       const go = e.target.closest('[data-go]'), act = e.target.closest('[data-act]');
       if (go) { Sfx.unlock(); Sfx.click(); ({ lobby, league, shop, roster: () => roster('mine'), stats: () => statsPage() })[go.dataset.go](); }
@@ -1080,6 +1198,7 @@ const UI = (() => {
     };
     Store.onSignedOut = () => { leaveGame(); st = Store.state; show('scr-title'); titleNote(); toast('다시 로그인해 주세요'); };
     Store.refresh(true);
+    Store.onSettled = () => { if (current === 'scr-lobby') gifts(); };   // 로비에서 기다리고 있었으면 이제 선물을 준다
     Store.initCloud(() => !Game.active, () => {
       st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
       if (current !== 'scr-title') enter();

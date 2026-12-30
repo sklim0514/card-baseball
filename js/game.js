@@ -24,15 +24,27 @@ const Game = (() => {
   function assignPositions(batters) {
     batters.slice().sort((a, b) => b.s[1] - a.s[1]).forEach((b, i) => { b.pos = POSITIONS[i]; });
   }
+  // 내 후보 선수: 경기에 나가 있지 않은 내 카드 (좋은 등급부터). used: 이미 나가 있는 선수 id 들
+  function userBench(used) {
+    const rest = Object.keys(Store.state.owned).filter((id) => !used.includes(id)).map(cardById).filter(Boolean).sort((a, b) => GRADES[b.g].rank - GRADES[a.g].rank);
+    return { bench: rest.filter((c) => c.kind === 'bat').map((c) => c.id), pen: rest.filter((c) => c.kind === 'pit').map((c) => c.id) };
+  }
+  // 명단: 타자 9명(batters) · 투수(pitcher) · 후보 타자 id 들(bench) · 후보 투수 id 들(pen). 후보는 경기 중에 바꿔 넣을 수 있다
   function userRoster() {
     const st = Store.state, batters = st.lineup.map((id) => Store.live(id)), pitcher = Store.live(st.starter);
     assignPositions(batters); pitcher.pos = '투수';
-    return { batters, pitcher };
+    return Object.assign({ batters, pitcher }, userBench([...st.lineup, st.starter]));
   }
   function cpuTeamRoster(teamId) {
     const r = cpuRoster(teamId);
     assignPositions(r.batters); r.pitcher.pos = '투수';
-    return r;
+    return { batters: r.batters, pitcher: r.pitcher, bench: r.bench.map((x) => x.id), pen: r.pen.map((x) => x.id) };
+  }
+  // 후보 선수 id → 선수 (내 카드는 지금 능력치로, 상대 팀 선수는 그 팀 명단에서)
+  function benchPlayer(t, id) {
+    if (cardById(id)) return Store.live(id);
+    const r = cpuRoster(g.teams[t]), x = r.bench.concat(r.pen).find((q) => q.id === id);
+    return x ? Object.assign({}, x) : null;
   }
   function newState(awayId, homeId, myTeam) {
     const me = myTeam === homeId ? 1 : 0;
@@ -54,19 +66,73 @@ const Game = (() => {
   // 이 공이 타자의 핫존(+1)으로 왔는지 콜드존(-1)으로 왔는지 (보통 칸이나 존 밖은 0)
   const heat = (bt, p) => { const c = zoneCell(p.zx, p.zy); return c < 0 ? 0 : zonesOf(bt)[c]; };
   const HEAT_POW = 10;     // 핫존에서는 파워가 이만큼 오르고 콜드존에서는 내린다
+  // 투수의 체력: 공을 TIRE_FROM 개 넘게 던지면 조금씩 지치고 TIRE_FULL 개에서 가장 지친다 (0~1). 지치면 공이 느려지고 덜 꺾이고 제구가 흔들린다.
+  // 새로 올라온 투수는 0개부터 센다 (g.pc[팀] 은 지금 던지는 투수의 투구 수)
+  const TIRE_FROM = 70, TIRE_FULL = 130;
+  const tire = (pc) => clamp((pc - TIRE_FROM) / (TIRE_FULL - TIRE_FROM), 0, 1);
+  const fat = () => (g && !cfg.practice ? tire(g.pc[1 - g.half]) : 0);
+
+  /* ================= 선수 교체 ================= */
+  // 팀 t 의 선수를 바꾼다. kind 'pit': 투수 대신 후보 투수 id · 'bat': 타순 slot(0~8)의 타자 대신 후보 타자 id. 나간 선수는 이 경기에 다시 나올 수 없다.
+  // 바꿨으면 { kind: 'pit' 투수 교체 | 'ph' 대타 | 'pr' 대주자 | 'def' 그 밖의 교체, t, out 나간 선수, in 들어온 선수, slot, pc 나간 투수의 투구 수 }, 못 바꿨으면 null
+  function swap(t, kind, id, slot) {
+    const R = g.ros[t], ok = kind === 'pit' ? R.pen.includes(id) : R.bench.includes(id) && slot >= 0 && slot < 9, inn = ok ? benchPlayer(t, id) : null;
+    if (!inn) return null;
+    if (kind === 'pit') {
+      const out = R.pitcher, pc = g.pc[t];
+      inn.pos = '투수'; R.pen.splice(R.pen.indexOf(id), 1); R.pitcher = inn;
+      if (g.box) Stats.pitChange(g.box, t, out.id, g.half !== t ? g.bases.filter((v) => v != null) : []);
+      g.pc[t] = 0;
+      return { kind: 'pit', t, out, in: inn, pc };
+    }
+    // 타석이 막 끝난 참이면(pend) 다음 타자가 "지금 타자"다
+    const out = R.batters[slot], cur = g.pend ? (g.outs >= 3 ? -1 : (g.idx[t] + 1) % 9) : g.idx[t];
+    const how = g.half !== t ? 'def' : slot === cur ? 'ph' : g.bases.includes(slot) ? 'pr' : 'def';
+    inn.pos = out.pos; R.bench.splice(R.bench.indexOf(id), 1); R.batters[slot] = inn;
+    if (g.box) Stats.batChange(g.box, t, slot, out.id);
+    return { kind: how, t, out, in: inn, slot };
+  }
+  // 상대 팀 감독의 판단 (타석이 시작될 때 한 번). 투수가 지쳤거나 많이 맞았으면 바꾸고, 경기 막판 기회에는 대타를 낸다. 바꾼 것들을 돌려준다.
+  // all: 두 팀 모두 감독이 맡는다 (자동 경기)
+  function cpuManage(all) {
+    const done = [];
+    if (cfg.practice || g.over) return done;
+    const f = 1 - g.half, b = g.half, cpu = (t) => all || t !== g.me, sum = (x) => x.s[0] + x.s[1] + x.s[2];
+    if (cpu(f) && g.ros[f].pen.length) {
+      const pc = g.pc[f], row = g.box ? g.box.pit[f] : null, ra = row ? row[3] : 0, lead = g.R[f] - g.R[b], on = g.bases.some((v) => v != null);
+      let p = pc >= 110 ? 1 : pc >= 95 ? 0.45 : pc >= 80 ? (on ? 0.18 : 0.05) : 0;
+      if (ra >= 7 && pc >= 30) p = Math.max(p, 0.7); else if (ra >= 5 && pc >= 45) p = Math.max(p, on ? 0.3 : 0.1);       // 많이 맞았다
+      const save = g.inn >= 8 && lead > 0 && lead <= 3;                                                                   // 막판에 조금 앞서 있다: 가장 좋은 투수로 지킨다
+      if (save && pc >= 55) p = Math.max(p, g.outs === 0 && !on ? 0.7 : 0.25);
+      if (Math.random() < p) {
+        const pen = g.ros[f].pen.map((id) => benchPlayer(f, id)).filter(Boolean).sort((x, y) => sum(y) - sum(x));       // 좋은 투수는 막판을 위해 아껴 둔다
+        const x = pen.length && swap(f, 'pit', pen[save || g.inn >= 9 ? 0 : pen.length - 1].id);
+        if (x) done.push(x);
+      }
+    }
+    if (cpu(b) && g.ros[b].bench.length && g.b + g.s === 0 && g.inn >= 7) {
+      const d = g.R[f] - g.R[b], risp = g.bases[1] != null || g.bases[2] != null, val = (x) => x.s[0] * 0.7 + x.s[2] * 0.3;
+      if (d >= 0 && d <= 4 && (risp || g.inn >= 9)) {   // 지고 있거나 동점인 막판, 득점 기회
+        const best = g.ros[b].bench.map((id) => benchPlayer(b, id)).filter(Boolean).sort((x, y) => val(y) - val(x))[0];
+        const x = best && val(best) >= val(batter()) + 6 && Math.random() < 0.75 && swap(b, 'bat', best.id, g.idx[b]);
+        if (x) done.push(x);
+      }
+    }
+    return done;
+  }
 
   /* ================= 투구 ================= */
   function makePitch(pit, code, tx, ty, sigma) {
-    const T = PITCH_TYPES[code], hs = handSign(pit), mv = 0.7 + 0.6 * pit.s[2] / 100;
+    const T = PITCH_TYPES[code], hs = handSign(pit), f = fat(), mv = (0.7 + 0.6 * pit.s[2] / 100) * (1 - 0.15 * f);
     return {
       code, name: T.name, col: T.col, fast: !!T.fast, wob: T.wob || 0, seed: Math.random() * 10,
-      kmh: (118 + pit.s[0] * 0.38) * T.spd + rnd(-1.5, 1.5),
+      kmh: (118 + pit.s[0] * 0.38) * T.spd - 6 * f + rnd(-1.5, 1.5),
       zx: clamp(tx + gauss(0, sigma), -2.3, 2.3), zy: clamp(ty + gauss(0, sigma), -2.3, 2.3),
       bx: T.bx * hs * mv, by: T.by * mv, brk: Math.hypot(T.bx, T.by) * mv, arc: (1 - T.spd) * 5,
       start: [hs * REL[0], 57.5, REL[1]],
     };
   }
-  const ctlSigma = (pit, code) => 0.09 + (100 - pit.s[1]) * 0.0042 + (PITCH_TYPES[code].fast ? 0 : 0.03);
+  const ctlSigma = (pit, code) => 0.09 + (100 - pit.s[1]) * 0.0042 + (PITCH_TYPES[code].fast ? 0 : 0.03) + 0.1 * fat();
 
   // 상대 투수의 공 배합
   function cpuPitch() {
@@ -335,6 +401,7 @@ const Game = (() => {
       let r = paDone();
       if (r === 'change') r = doChange();
       if (r === 'over') break;
+      cpuManage(true);
     }
     const out = { R: g.R.slice(), H: g.H.slice(), B: g.B.slice(), E: g.E.slice(), pc: g.pc.slice(), inn: g.inn, teams: g.teams.slice(), box: g.box, ids: Stats.idsOf(g) };
     [g, S, cfg] = keep;
@@ -374,7 +441,7 @@ const Game = (() => {
     Cast.event(name, Object.assign({
       inn: g.inn, half: g.half, outs: g.outs, b: g.b, s: g.s, bases: g.bases.map((v) => v != null), R: g.R.slice(), me: g.me, mine: meBat(),
       away: teamById(g.teams[0]), home: teamById(g.teams[1]), bt: batter(), pit: pitcher(), order: g.idx[g.half] + 1, pits: g.ros.map((r) => r.pitcher.name),
-      pc: g.pc[1 - g.half], memo: g.cm, E: g.E.slice(), deck: batRos().batters[nx], sdeck: seasonBat(g.half, nx),
+      pc: g.pc[1 - g.half], memo: g.cm, E: g.E.slice(), deck: batRos().batters[nx], sdeck: seasonBat(g.half, nx), tired: fat(), pen: fldRos().pen.length,
       sbat: seasonBat(g.half, g.idx[g.half]), spit: seasonPit(1 - g.half), spits: [seasonPit(0), seasonPit(1)], tpit: g.box ? Stats.pit(g.box.pit[1 - g.half]) : null, season,
     }, x));
   }
@@ -409,6 +476,10 @@ const Game = (() => {
     S.phase = 'idle'; S.pitch = null; S.swing = null; S.cpuSwing = null; S.ball = null; S.play = null; S.pitT0 = -1; S.trail = [];
     hud();
     persist();
+    if (!meBat() && fat() > 0 && g.tiredId !== pitcher().id) {
+      g.tiredId = pitcher().id;
+      timingTag(g.ros[g.me].pen.length ? '투수가 지쳤어요 · 교체 버튼으로 바꿀 수 있어요' : '투수가 지쳤어요', 'bad');
+    }
     talk('wait');   // 다음 공을 기다린다: 중계는 이 틈에 선수와 경기 이야기를 이어 간다
     const chat = Cast.hold || 0;   // 중계가 주고받는 이야기를 마칠 때까지 기다려 주었으면 하는 시간
     if (meBat()) {
@@ -631,6 +702,14 @@ const Game = (() => {
     S.play = null; S.ball = null; resetFielders();
     endPA();
   }
+  // 선수 교체를 알린다 (전광판 아래 띠와 중계)
+  const SUB_NAME = { pit: '투수 교체', ph: '대타', pr: '대주자', def: '선수 교체' };
+  function showSub(x, lead) {
+    const tm = teamById(g.teams[x.t]);
+    banner(SUB_NAME[x.kind], `${tm.nick} · ${x.out.name} → ${x.in.name}`, 2000);
+    talk('sub', { lead: !!lead, sub: { kind: x.kind, t: x.t, team: tm, out: x.out.name, in: x.in.name, mine: x.t === g.me, pc: x.pc || 0, slot: x.slot == null ? -1 : x.slot } });
+    S.wait = Math.max(S.wait || 0, 6500);
+  }
   async function endPA() {
     const tk = token;
     S.marks = []; S.hist = [];
@@ -650,7 +729,14 @@ const Game = (() => {
       S.wait = 7000;
       await sleep(1800); if (tk !== token) return;
     }
-    talk('batter', { lead: changed });
+    // 상대 팀 감독이 선수를 바꿀 수 있다
+    let ph = false;
+    for (const x of cpuManage(false)) {
+      ph = ph || x.kind === 'ph';
+      persist(); hud(); showSub(x, changed);
+      await sleep(2000); if (tk !== token) return;
+    }
+    talk('batter', { lead: changed, subbed: ph && !changed });
     cheerSong();
     nextPitch();
   }
@@ -693,13 +779,16 @@ const Game = (() => {
         <rect class="${bs[0] != null ? 'on' : ''}" x="11" y="-7" width="14" height="14" transform="rotate(45 18 0)"/>
       </g></svg></div></div>`;
     const bt = batter(), pit = pitcher(), mine = meBat();
-    const sp = seasonPit(1 - g.half), sbt = seasonBat(g.half, g.idx[g.half]);
+    const sp = seasonPit(1 - g.half), sbt = seasonBat(g.half, g.idx[g.half]), tired = fat() >= 0.5 ? ' t2' : fat() > 0 ? ' t1' : '';
+    // 교체 버튼: 내 투수가 지쳤고 바꿀 투수가 있으면 눈에 띄게 한다
+    const subBtn = $('#gSub');
+    if (subBtn) subBtn.classList.toggle('hot', !cfg.practice && !mine && fat() > 0 && g.ros[g.me].pen.length > 0);
     if (sp && sbt) {
       // 맞대결 줄: 투수와 타자 둘 다, 첫 줄에 능력치를 적고 둘째 줄에 이번 시즌 기록(오늘 경기까지 더한 값)을 적는다
       const row = g.box ? g.box.bat[g.half][g.idx[g.half]] : null, today = row && row[1] ? `오늘 ${row[2]}타수 ${row[3]}안타` : '오늘 첫 타석';
       h += `<div class="sb-foot mu">
         <div class="mu-p"><p><em>투수</em><b>${esc(pit.name)}</b><span>구속 ${pit.s[0]} · 제구 ${pit.s[1]} · 변화 ${pit.s[2]}</span></p>
-          <p>방어율 <b>${Stats.f2(sp.era)}</b> · ${sp.w}승 ${sp.l}패 · 탈삼진 ${sp.so} · 투구수 ${g.pc[1 - g.half]}</p></div>
+          <p>방어율 <b>${Stats.f2(sp.era)}</b> · ${sp.w}승 ${sp.l}패 · 탈삼진 ${sp.so} · 투구수 <span class="pc${tired}">${g.pc[1 - g.half]}${fat() > 0 ? ' 지침' : ''}</span></p></div>
         <span class="sb-spd">${esc(S.lastSpeed || '')}</span>
         <div class="mu-b"><p><em>${g.idx[g.half] + 1}번 타자</em><b>${esc(bt.name)}</b><span>파워 ${bt.s[0]} · 수비 ${bt.s[1]} · 주력 ${bt.s[2]}</span></p>
           <p>타율 <b>${Stats.f3(sbt.avg)}</b> · 홈런 ${sbt.hr} · 타점 ${sbt.rbi} · ${today}</p></div></div>`;
@@ -806,7 +895,7 @@ const Game = (() => {
     });
     // 던질 곳
     if (!meBat() && (S.phase === 'idle' || S.phase === 'windup') && !g.over) {
-      const pit = pitcher(), T = PITCH_TYPES[pit.pitches[S.sel] || pit.pitches[0]], mv = 0.7 + 0.6 * pit.s[2] / 100, hs = handSign(pit);
+      const pit = pitcher(), T = PITCH_TYPES[pit.pitches[S.sel] || pit.pitches[0]], mv = (0.7 + 0.6 * pit.s[2] / 100) * (1 - 0.15 * fat()), hs = handSign(pit);
       const t = Field.zoneToScreen(S.aim.x, S.aim.y), f = Field.zoneToScreen(S.aim.x - T.bx * hs * mv, S.aim.y - T.by * mv), r = Math.max(9, w * 0.13);
       ctx.globalAlpha = alpha * (S.phase === 'idle' ? 1 : 0.45);
       ctx.setLineDash([4, 4]); ctx.strokeStyle = T.col; ctx.lineWidth = 2;
@@ -1014,6 +1103,13 @@ const Game = (() => {
     if (g.hp == null) { g.hp = g.started ? 9 : 0; g.hreach = 0; }   // 예전에 저장한 경기는 이번 공격을 처음부터 세지 못했다
     if (!g.cm && !opts.practice) g.cm = Cast.memo(!g.started);       // 중계가 경기 흐름을 말하려고 적어 두는 기록
     if (!g.box && !opts.practice) { g.box = Stats.newBox(); g.boxPart = g.started; }   // 예전에 저장한 경기는 남은 부분만 기록지에 적힌다
+    if (g.box) Stats.upgrade(g.box, g.R);
+    g.ros.forEach((R, t) => {   // 예전에 저장한 경기에는 후보 명단이 없다
+      if (R.bench && R.pen) return;
+      const used = R.batters.map((x) => x.id).concat(R.pitcher.id), r = cardById(R.pitcher.id) ? null : cpuRoster(g.teams[t]);
+      Object.assign(R, r ? { bench: r.bench.map((x) => x.id), pen: r.pen.map((x) => x.id) } : userBench(used));
+    });
+    const mySub = opts.sub || null; opts.sub = null;   // 방금 내가 한 선수 교체 (ui.js 가 넘겨준다)
     season = null;
     if (!opts.practice && cfg.league) {
       season = { rows: {}, rank: {} };
@@ -1027,13 +1123,16 @@ const Game = (() => {
     $('#hrText').classList.remove('show'); $('#banner').classList.remove('show');
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
     $('#gMenu').hidden = !!cfg.practice;
+    if ($('#gSub')) $('#gSub').hidden = !!cfg.practice;
     if (g.over) { hud(); finish(); return; }
+    if (mySub) { showSub(mySub, false); S.hold = 1600; persist(); }
     if (g.pend) { hud(); endPA(); return; }
     if (!cfg.practice) {
       const fresh = !g.started;
       if (fresh) { g.started = true; Sfx.cheer(1); banner('플레이볼!', `${halfName()} · ${teamById(g.teams[g.half]).full} 공격`, 1700); talk('start'); S.hold = 2500; S.wait = 10000; }   // 중계의 첫인사가 끝난 뒤에 첫 공을 던진다
-      else { banner('이어하기', `${halfName()} ${g.outs}아웃 · ${g.R[0]} : ${g.R[1]}`, 1500); talk('resume'); }
-      talk('batter', { lead: fresh });
+      else if (!mySub) { banner('이어하기', `${halfName()} ${g.outs}아웃 · ${g.R[0]} : ${g.R[1]}`, 1500); talk('resume'); }
+      if (!mySub) talk('batter', { lead: fresh });
+      else if (mySub.kind === 'ph') talk('batter', { lead: false, subbed: true });   // 대타는 방금 소개했다: 이름은 다시 부르지 않고 기록 이야기만 한다
     }
     cheerSong();
     nextPitch();
@@ -1046,5 +1145,16 @@ const Game = (() => {
     st.started = true; return st;
   }
 
-  return { start, stop, newState, practiceState, autoGame, resize, userRoster, capBar, get active() { return active; }, get state() { return g; }, get scene() { return S; } };
+  // 선수 교체 창이 쓰는 지금 상황 (내 팀)
+  function subInfo() {
+    if (!g || cfg.practice || g.over) return null;
+    const t = g.me, R = g.ros[t], bat = g.half === t, cur = !bat ? -1 : g.pend ? (g.outs >= 3 ? -1 : (g.idx[t] + 1) % 9) : g.idx[t];
+    return {
+      batting: bat, cur, bases: bat ? g.bases.slice() : [null, null, null], batters: R.batters, pitcher: R.pitcher, pc: g.pc[t], tired: tire(g.pc[t]),
+      bench: R.bench.map((id) => benchPlayer(t, id)).filter(Boolean), pen: R.pen.map((id) => benchPlayer(t, id)).filter(Boolean),
+    };
+  }
+  const sub = (kind, id, slot) => (g && !cfg.practice && !g.over ? swap(g.me, kind, id, slot) : null);
+
+  return { start, stop, newState, practiceState, autoGame, resize, userRoster, capBar, subInfo, sub, TIRE_FROM, get active() { return active; }, get state() { return g; }, get scene() { return S; } };
 })();

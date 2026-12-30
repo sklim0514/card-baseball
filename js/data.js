@@ -206,11 +206,11 @@ const POS_SHORT = { 유격수: 'SS', 중견수: 'CF', 포수: 'C', '2루수': '2
 function cpuRoster(teamId) {
   const team = teamById(teamId);
   const r = seeded(hashStr('roster:' + teamId));
-  const used = new Set(ALL_CARDS.map((c) => c.name));
+  const used = new Set(ALL_CARDS.map((c) => c.name).concat(['최정민', '황정민']));   // 카드 선수와 겹치는 이름, 널리 알려진 실제 인물과 같은 이름은 쓰지 않는다
   const name = () => {
     for (let i = 0; i < 50; i++) {
       const n = SURNAMES[Math.floor(r() * SURNAMES.length)] + GIVEN[Math.floor(r() * GIVEN.length)];
-      if (!used.has(n)) { used.add(n); return n; }
+      if (!used.has(n) && n[0] !== n[1]) { used.add(n); return n; }   // "이이안" "한한울" 처럼 성과 이름 첫 글자가 같은 이름은 부르기 어려워서 뺀다
     }
     return '선수' + Math.floor(r() * 99);
   };
@@ -230,7 +230,16 @@ function cpuRoster(teamId) {
     if (!pitches.includes(b)) pitches.push(b);
   }
   const pitcher = { id: teamId + '-p0', name: name(), no: no(), hand: r() < 0.3 ? 'L' : 'R', kind: 'pit', s: [st(6), st(4), st(4)], pitches };
-  return { batters, pitcher };
+  // 후보 선수: 타자 3명(한 방이 있는 타자 · 발 빠른 타자 · 고른 타자)과 투수 3명. 선발보다 조금 약하다.
+  // 앞에서 만든 선수들이 달라지지 않게 맨 뒤에 만든다 (같은 씨앗이면 앞의 난수열은 그대로다)
+  const bench = [[8, -8, -6], [-10, 2, 12], [-2, 2, 0]].map((sh, i) => (
+    { id: teamId + '-s' + i, name: name(), no: no(), hand: r() < 0.3 ? 'L' : 'R', kind: 'bat', s: [st(sh[0] - 4), st(sh[1] - 4), st(sh[2] - 4)] }));
+  const pen = [0, 1, 2].map((i) => {
+    const ps = [fastPool[Math.floor(r() * 2)]];
+    while (ps.length < 2 + (r() < 0.5 ? 1 : 0)) { const b = brkPool[Math.floor(r() * brkPool.length)]; if (!ps.includes(b)) ps.push(b); }
+    return { id: teamId + '-r' + i, name: name(), no: no(), hand: r() < 0.3 ? 'L' : 'R', kind: 'pit', s: [st(4), st(-2), st(0)], pitches: ps };
+  });
+  return { batters, pitcher, bench, pen };
 }
 
 /* ---------- 선수팩 ---------- */
@@ -243,6 +252,18 @@ function weightedDraw(pool, n) {
     out.push(bag.splice(Math.min(k, bag.length - 1), 1)[0]);
   }
   return out;
+}
+// 후보 선수 선물: 아직 없는 카드 가운데 타자 nBat 명과 투수 nPit 명 (일반·희귀 등급부터). owned: { 카드id: … }
+function drawBenchGift(owned, nBat, nPit) {
+  const take = (pool, n) => {
+    const free = pool.filter((c) => !owned[c.id]), out = [];
+    for (const gk of ['C', 'R', 'S', 'L']) {
+      const bag = free.filter((c) => c.g === gk);
+      while (out.length < n && bag.length) out.push(bag.splice(Math.floor(Math.random() * bag.length), 1)[0]);
+    }
+    return out;
+  };
+  return [...take(BATTERS, nBat), ...take(PITCHERS, nPit)].map((c) => c.id);
 }
 // 첫 선수팩: 타자 9명 + 투수 1명, 초희귀 이상 타자 1명 보장
 function drawStarterPack() {

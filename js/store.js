@@ -12,6 +12,8 @@ const Store = (() => {
     lineup: [],       // 타순 (타자 카드 id 9개)
     starter: null,    // 선발 투수 카드 id
     league: null, game: null, sound: true,
+    benchGift: false, // 후보 선수 선물(후보 타자 2명 · 후보 투수 2명)을 받았는지
+    coinGift: false,  // Claude 안(아티팩트)에서 주는 코인 선물을 받았는지
   });
   let state = fresh();
   // 로그인 방식(서버 저장)을 쓰는지. 설정이 비어 있거나 Claude 안이면 예전처럼 이 기기에 저장한다
@@ -40,6 +42,16 @@ const Store = (() => {
   }
   function reset() { const nick = state.nick; state = fresh(); state.nick = nick; save(true); return state; }
   function setNick(nick) { state.nick = nick; save(true); }
+  // 관리자: 이 아이디로 로그인한 사람은 자기 코인을 마음대로 정할 수 있다 (2026-12-30 에 부탁받은 것).
+  // 아이디는 가입할 때 하나뿐임을 서버가 지켜 준다. 코인은 자기 저장 안의 숫자라서, 여기서 바꾸는 것은 관리자 자신의 코인뿐이다
+  const ADMIN_IDS = ['joonbro0514'], COIN_MAX = 99999999;
+  const isAdmin = () => { const u = online() ? Cloud.user() : null; return !!(u && meta && ADMIN_IDS.includes(u.id)); };
+  function setCoins(n) {
+    n = Math.round(Number(n));
+    if (!isAdmin() || !Number.isFinite(n)) return false;
+    state.coins = Math.max(0, Math.min(COIN_MAX, n)); save(true);
+    return true;
+  }
 
   /* ----- 로그인 계정의 서버 저장 -----
      서버에 있는 저장이 기준이다. 이 기기에는 사본을 두어, 인터넷이 잠깐 끊겨도 경기가 이어지고
@@ -206,13 +218,18 @@ const Store = (() => {
 
   /* ----- Claude 안에서 열었을 때의 계정 저장 ----- */
   let ref = null, cloudOK = false, writing = false, dirty = false, lastWrite = 0, timer = 0;
+  // 저장해 둔 게임을 확인했는지 (확인할 곳이 없을 때도 참). 그 전에 선물을 주면 이 기기의 옛 사본이 "더 새것"이 되어
+  // 저장해 둔 게임을 덮어쓸 수 있으므로, 선물(후보 선수 · 코인)은 이것을 기다렸다가 준다
+  let settled = false;
+  function settle() { if (settled) return; settled = true; if (api.onSettled) { try { api.onSettled(); } catch (e) { /* 무시 */ } } }
   async function initCloud(shouldAdopt, onAdopted) {
     try {
-      if (!window.claude || !window.claude.use) return;
+      if (!window.claude || !window.claude.use) return settle();
+      setTimeout(settle, 8000);   // 끝내 대답이 없으면(인터넷이 끊겼을 때) 더 기다리지 않는다
       const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
-      if (!db || !user) return;
+      if (!db || !user) return settle();
       const id = await user.id();
-      if (!id) return;
+      if (!id) return settle();
       ref = db.doc('data/users/' + id + '/save');
       let unsub = null, done = false;
       const stop = () => { done = true; if (unsub) unsub(); };
@@ -228,9 +245,10 @@ const Store = (() => {
           try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* 무시 */ }
           onAdopted();
         } else if (state.team) queueCloud(true);
-      }, () => { ref = null; });
+        settle();
+      }, () => { ref = null; settle(); });
       if (done && unsub) unsub();
-    } catch (e) { ref = null; }
+    } catch (e) { ref = null; settle(); }
   }
   function queueCloud(now) {
     if (!ref || !cloudOK || !state.team) return;
@@ -270,6 +288,22 @@ const Store = (() => {
     state.lineup = [...top, ...rest];
     state.starter = ids.find((id) => cardById(id).kind === 'pit');
   }
+  // 후보 선수 선물: 아직 없는 카드에서 후보 타자 2명과 후보 투수 2명을 한 번만 준다 (경기 중에 바꿔 넣을 선수가 있어야 하니까). 받은 카드 id 들
+  function giftBench() {
+    if (state.benchGift || !state.starter) return [];
+    const ids = drawBenchGift(state.owned, 2, 2);
+    ids.forEach((id) => { state.owned[id] = { up: [0, 0, 0] }; });
+    state.benchGift = true; save(true);
+    return ids;
+  }
+  // 코인 선물: Claude 안(아티팩트)에서 연 게임에만 코인 10000개를 한 번 준다 (2026-12-30 에 부탁받은 것).
+  // 인터넷 주소로 여는 게임(로그인 계정)에는 주지 않는다. 받은 코인 수 (안 줬으면 0)
+  const ARTIFACT_COINS = 10000;
+  function giftCoins() {
+    if (!window.claude || state.coinGift || !state.team) return 0;
+    state.coins += ARTIFACT_COINS; state.coinGift = true; save(true);
+    return ARTIFACT_COINS;
+  }
   // 상점: 코인을 내고 선수팩을 사서 바로 내 카드에 더한다 (뜯는 연출은 그 뒤의 일이라, 도중에 꺼도 산 카드는 남는다).
   // 이미 가진 선수는 코인으로 돌려준다 → [{ id, dup, back }], 코인이 모자라면 null
   function buyPack(key) {
@@ -302,12 +336,13 @@ const Store = (() => {
   }
 
   const api = {
-    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, buyPack, setLineup, setStarter,
+    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, giftBench, giftCoins, buyPack, setLineup, setStarter,
     online, user: () => (online() ? Cloud.user() : null), ready: () => !online() || !!meta,
-    signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick,
+    signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick, isAdmin, setCoins, COIN_MAX,
     aside: () => (online() && meta ? aside() : null), settleAside,
     onServer: null,     // 서버 것으로 바뀌었을 때 화면이 다시 그리도록
     onSignedOut: null,  // 로그인이 풀렸을 때
+    settled: () => settled, onSettled: null,   // 저장해 둔 게임 확인이 끝났는지, 끝났을 때 부를 것
   };
   return api;
 })();

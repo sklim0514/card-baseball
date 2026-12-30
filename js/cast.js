@@ -452,7 +452,7 @@ const Cast = (() => {
   // 목소리 파일을 만들 때 쓴다: 값이 여러 가지인 조각과 표에 적어 둔 말을 빠짐없이 늘어놓는다
   function dict() {
     const pbp = [], col = [], names = new Set(ALL_CARDS.map((c) => c.name)), bs = [];
-    TEAMS.forEach((t) => { const r = cpuRoster(t.id); r.batters.forEach((b) => names.add(b.name)); names.add(r.pitcher.name); });
+    TEAMS.forEach((t) => { const r = cpuRoster(t.id); r.batters.concat(r.pitcher, r.bench, r.pen).forEach((b) => names.add(b.name)); });   // 후보 선수도 경기 중에 들어올 수 있다
     names.forEach((n) => pbp.push(S.name(n), S.nameX(n), S.nameOf(n)));
     for (let i = 1; i < 8; i++) bs.push([!!(i & 1), !!(i & 2), !!(i & 4)]);
     for (let o = 1; o <= 9; o++) pbp.push(S.ord(o), S.runsIn(o));
@@ -538,6 +538,11 @@ const Cast = (() => {
     const t = d.half, f = 1 - d.half, i = d.order - 1;   // t 공격 팀, f 수비 팀, i 타순
     if (name === 'start' || name === 'resume') m.R = d.R.slice();
     else if (name === 'change') { m.hi = 0; m.ch = 0; }
+    else if (name === 'sub') {   // 선수가 바뀌었다: 새 투수의 삼진은 0개부터, 새 타자의 오늘 타석도 처음부터 센다
+      const x = d.sub || {};
+      if (x.kind === 'pit') { m.k[x.t] = 0; m.kk[x.t] = 0; }
+      else if (x.slot >= 0) ['ab', 'h', 'hr', 'pa', 'last'].forEach((k) => { if (m[k]) m[k][x.t][x.slot] = 0; });
+    }
     else if (name === 'batter') m.pn = d.b + d.s > 0 ? -1 : 0;   // 이 타석에 던진 공 수. 이어하기로 타석 중간에 들어오면 모른다(-1)
     else if (name === 'contact') { if (m.pn >= 0) m.pn++; }
     else if (name === 'pitch') {
@@ -893,6 +898,9 @@ const Cast = (() => {
     add(pk + 'mix', 1, np >= 2, () => [['pbp', P('iq.mix', ['이 투수는 몇 가지 공을 던집니까?', '구종은 다양한 편입니까?'])], ['col', C('ia.mix', [
       on(np <= 2) && '두 가지예요. 단순하지만 그만큼 자신 있는 공이죠.', on(np === 3) && '세 가지를 던져요. 타자가 한 가지만 노리기 어렵죠.', on(np >= 4) && '네 가지나 돼요. 수 싸움에서 유리한 투수예요.'])]]);
     add(pk + 'rec', 2, havePit(sp), () => { const s = havePit(sp) ? sp : DEMO_PIT; return [['pbp', pitLine(s)], ['col', pitTalk(s)], ...ack()]; });
+    add(pk + 'tired', 3, d.tired > 0, () => [['pbp', P('iq.tired', ['투구 수가 꽤 많아졌습니다. 구위는 어떻습니까?', '이 투수, 아직 힘이 남아 있습니까?'])], ['col', C('ia.tired', [
+      on(d.pen > 0) && '공 끝에 힘이 빠졌어요. 불펜이 준비해야 할 것 같습니다.', on(d.pen > 0) && '구속이 조금씩 떨어지고 있어요. 교체를 생각해 볼 때죠.',
+      on(!(d.pen > 0)) && '지쳤어요. 하지만 바꿔 줄 투수가 없습니다. 버텨야죠.', '지치면요, 공이 높아지고 가운데로 몰립니다. 조심해야 돼요.'])]]);
     const inns = tp ? tp.outs / 3 : 0, tr = tp ? tp.r : 0, tk = tp ? tp.so || 0 : 0, tw = tp ? tp.bb || 0 : 0, tv = tp ? tp.h || 0 : 0;
     add(pk + 'day' + Math.floor(inns / 3), 2, inns >= 1, () => [['pbp', P('iq.day', ['오늘 투구 내용은 어떻습니까?', '오늘 이 투수, 어떻게 보고 계십니까?'])], ['col', C('ia.day', [
       on(tr === 0) && '아주 좋아요. 흠잡을 데가 없는 투구입니다.', on(tk >= 3 && tk >= inns) && '삼진을 많이 잡고 있어요. 결정구가 잘 듣는 날이죠.',
@@ -1026,7 +1034,7 @@ const Cast = (() => {
       if (all) Object.keys(lines).forEach((k) => { if (any || /^(last|first|lead|none)$/.test(k)) say('pbp', lines[k]()); });   // 주자가 없으면 주자를 말하는 줄은 건너뛴다
       const key = d.lead && d.inn >= 9 ? 'last' : d.lead && d.inn === 1 ? 'first' : d.lead ? 'lead' : d.half && d.inn >= 9 && behind === 0 && risp ? 'wo' : d.inn >= 9 && behind > 0 && behind <= onBase ? 'tying' : full ? 'full' : risp ? 'risp' : any ? 'on' : 'none';
       const late = Math.max(0, chatEnd - Date.now());   // 앞의 이야기가 아직 끝나지 않았으면 그만큼 더 기다렸다가 소개한다
-      say('pbp', lines[key](), { pri: 2, ttl: (d.lead ? 12000 : 5000) + late });   // 앞의 결과 중계가 길면(득점 장면) 소개가 조금 늦게 나온다
+      if (!d.subbed) say('pbp', lines[key](), { pri: 2, ttl: (d.lead ? 12000 : 5000) + late });   // 앞의 결과 중계가 길면(득점 장면) 소개가 조금 늦게 나온다. 대타는 방금 소개했다
       toldOuts = false;
       const ttl = (d.lead ? 14000 : 7000) + late;
       if (all) { pitIntro(d); innTalk(d); batChat(d); statLine(d); color(batterNote(d)); return; }
@@ -1038,6 +1046,31 @@ const Cast = (() => {
       if (d.lead && d.inn === 1 && !d.half) return;   // 경기 전 이야기를 막 마쳤다
       if (batChat(d, ttl)) return;                    // 타자의 기록을 놓고 주고받았으면 여기까지
       color(batterNote(d), d.lead ? 0.2 : 0.4);
+    },
+    // 선수 교체. d.sub: { kind 'pit' 투수 교체 | 'ph' 대타 | 'pr' 대주자 | 'def' 그 밖의 교체, t 팀, out 나간 선수 이름, in 들어온 선수 이름, pc 나간 투수의 투구 수, slot 타순 }
+    sub(d) {
+      const x = d.sub, nm = S.name(x.in), off = S.name(x.out), tired = x.pc >= 85, late = d.inn >= 7;
+      // 바뀐 자리의 선수 이야기는 처음부터 다시 할 수 있다
+      const pre = x.kind === 'pit' ? 'p' + x.t + '.' : 'b' + x.t + (x.slot + 1) + '.';
+      Object.keys(topics).forEach((k) => { if (k.startsWith(pre)) delete topics[k]; });
+      const pbp = {
+        pit: () => P('sub.p', [['투수 교체입니다.', '마운드에는,', nm], ['투수를 바꿉니다.', nm, '마운드에 오릅니다.'], ['여기서 투수 교체.', '새 투수는,', nm], [off, '여기까지입니다.', '마운드에는,', nm]]),
+        ph: () => P('sub.h', [['대타입니다.', '타석에는,', nm], ['타자를 바꿉니다. 대타,', nm], ['여기서 대타 카드를 꺼냅니다.', nm], [off, '대신,', nm, '타석에 들어섭니다.']]),
+        pr: () => P('sub.r', [['대주자입니다.', nm], ['주자를 바꿉니다.', '대주자,', nm]]),
+        def: () => P('sub.d', [['선수 교체입니다.', nm, '들어옵니다.'], ['선수를 바꿉니다.', nm, '들어옵니다.']]),
+      };
+      const col = {
+        pit: () => C('sub.pc', [on(tired) && '투구 수가 많았죠. 바꿔 줄 때가 됐습니다.', on(tired) && '힘이 떨어진 게 보였어요. 벤치가 잘 판단했습니다.',
+          on(!tired) && '흐름을 끊어 가겠다는 벤치의 판단이에요.', on(!tired) && '분위기를 바꿔 보겠다는 거죠.',
+          '새 투수는요, 첫 타자 승부가 정말 중요합니다.', '몸은 다 풀고 올라왔을 거예요. 초구를 잘 봐야 됩니다.', on(late) && '이제 불펜 싸움이에요. 여기서부터가 진짜 승부입니다.']),
+        ph: () => C('sub.hc', ['승부처라고 본 거죠. 벤치가 움직였습니다.', '한 방을 기대하고 내보낸 카드예요.', '대타는요, 초구부터 적극적으로 나가야 됩니다.',
+          '벤치에서 계속 준비하고 있던 선수예요. 집중력이 좋을 겁니다.', '투수 입장에서는 부담스럽죠. 오늘 처음 상대하는 타자니까요.']),
+        pr: () => C('sub.rc', ['발 빠른 주자로 바꿨어요. 한 점을 짜내겠다는 겁니다.', '이제 투수는 주자도 신경 써야 돼요.', '한 베이스 더 가겠다는 벤치의 뜻이죠.']),
+        def: () => C('sub.dc', ['수비를 단단하게 가져가겠다는 교체로 보입니다.', '체력을 아껴 주는 교체일 수도 있어요.', '새로 들어온 선수는요, 첫 플레이가 중요합니다.']),
+      };
+      if (tap) { Object.keys(pbp).forEach((k) => { say('pbp', pbp[k]()); say('col', col[k]()); }); return; }
+      const k = pbp[x.kind] ? x.kind : 'def';
+      chat([['pbp', pbp[k]()], ['col', col[k]()]], { pri: 3, ttl: 5000, hold: 7000 });
     },
     pitch(d) {
       const pn = d.pname, m = d.memo, f = 1 - d.half, kmh = Math.round(d.kmh), all = !!tap;
@@ -1230,7 +1263,7 @@ const Cast = (() => {
         }
         flying = false; waiting = false;
         if (!ok() || !EV[name]) return;
-        if (name === 'start' || name === 'resume') loadVoice();
+        if (name === 'start' || name === 'resume' || name === 'sub') loadVoice();
         live = name === 'end' ? null : d;
         EV[name](d);
         if (!cur && !q.length) armIdle();
