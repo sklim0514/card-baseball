@@ -128,7 +128,7 @@ const UI = (() => {
     return { ios, android, kakao, line, inapp, brave, samsung, firefox, chrome, safari };
   }
   const pageUrl = () => location.origin + location.pathname;
-  // 바깥 브라우저에서 이 게임을 여는 주소: chrome 안드로이드 크롬 · kakao 카카오톡이 여는 기본 브라우저 · line 라인이 여는 기본 브라우저 · safari 아이폰 사파리
+  // 바깥 브라우저에서 이 게임을 여는 주소: chrome 안드로이드 크롬 · kakao 카카오톡이 여는 기본 브라우저(아이폰에서 쓴다) · line 라인이 여는 기본 브라우저 · safari 아이폰 사파리
   function outUrl(kind) {
     const to = pageUrl() + '?install=1';
     if (kind === 'kakao') return 'kakaotalk://web/openExternal?url=' + encodeURIComponent(to);
@@ -182,16 +182,13 @@ const UI = (() => {
   // 카카오톡 같은 앱 안의 화면: 여기서는 설치할 수 없으니 바깥 브라우저로 넘어가서 설치한다
   function installOutside(B) {
     const app = B.kakao ? '카카오톡' : '이 앱', dest = B.ios ? '사파리' : '크롬', to = B.ios ? '사파리로' : '크롬으로';
-    const first = B.kakao ? 'kakao' : B.line ? 'line' : B.ios ? 'safari' : 'chrome';
+    // 안드로이드는 크롬을 바로 부른다 (카카오톡에게 맡기면 기본 브라우저가 열려서, 기본이 브레이브인 폰에서는 브레이브로 가 버린다). 아이폰의 카카오톡은 카카오톡이 사파리를 열어 준다
+    const first = B.line ? 'line' : B.android ? 'chrome' : B.kakao ? 'kakao' : 'safari';
     return modal(`<h3>${dest}에서 설치하기</h3>
       <p class="inst">${app} 안의 화면에서는 앱을 설치할 수 없어요. 아래 버튼을 누르면 <b>${to}</b> 넘어가서 바로 설치할 수 있어요.</p>
-      <div class="modal-actions col"><a class="btn" id="goOut" href="${esc(outUrl(first))}">${dest}에서 열기</a></div>
+      <div class="modal-actions col"><a class="btn" href="${esc(outUrl(first))}">${dest}에서 열기</a></div>
       <p class="note">넘어가지 않으면 이 화면의 메뉴(⋮ 또는 공유 버튼)에서 <b>다른 브라우저로 열기</b>를 누르거나, 아래 주소를 복사해서 ${dest}에 붙여 넣어요.</p>${copyBox()}
-      <div class="modal-actions"><button type="button" class="btn ghost" data-v="ok">닫기</button></div>`, (box) => {
-      wireCopy(box);
-      // 카카오톡(안드로이드)은 먼저 기본 브라우저로 넘기고, 그래도 이 화면이 그대로면 크롬을 바로 부른다
-      $('#goOut', box).onclick = () => { if (first === 'kakao' && B.android) setTimeout(() => { if (!document.hidden) location.href = outUrl('chrome'); }, 1500); };
-    });
+      <div class="modal-actions"><button type="button" class="btn ghost" data-v="ok">닫기</button></div>`, wireCopy);
   }
   // 브레이브·파이어폭스 같은 안드로이드 브라우저: 홈 화면 바로가기만 만든다. 크롬에서 열면 진짜 앱처럼 깔린다
   async function installViaChrome(B) {
