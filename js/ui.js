@@ -97,7 +97,65 @@ const UI = (() => {
       ${o.back ? '<button type="button" class="tb-back" data-go="lobby">◀ 로비</button>' : team}
       <h1 class="tb-title">${esc(o.title || '')}</h1>
       <div class="tb-right"><span class="coins"><i class="coin"></i><b>${st.coins.toLocaleString('ko-KR')}</b></span>
+      ${o.install && canInstall() ? '<button type="button" class="tb-btn tb-install" data-act="install" aria-label="앱 설치">⬇<span class="lbl"> 설치</span></button>' : ''}
       <button type="button" class="tb-btn" data-act="sound">${st.sound ? '소리 켬' : '소리 끔'}</button><claude-share></claude-share></div>`;
+  }
+
+  /* ---------- 앱으로 설치 (홈 화면에 추가) ----------
+     인터넷 주소로 열었을 때만 "설치" 버튼을 보여 준다 (Claude 안에서는 설치할 수 없고, 이미 앱으로 열었으면 필요 없다).
+     안드로이드와 PC 의 크롬·엣지는 브라우저가 주는 설치 창을 띄운다. 아이폰·아이패드는 웹 페이지가 설치 창을 띄울 수 없어서, 사파리에서 "홈 화면에 추가" 하는 법을 알려 준다 */
+  let installEvt = null, installed = false;
+  const inApp = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  const canInstall = () => !installed && window.self === window.top && !window.claude && /^https?:$/.test(location.protocol) && !inApp();
+  const isIOS = () => !/Android|Windows/i.test(navigator.userAgent) && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));   // 아이패드는 맥이라고 알려 오므로 터치가 되는 맥이면 아이패드로 본다
+  const installBtns = () => { $$('[data-act="install"]').forEach((b) => { b.hidden = !canInstall(); }); };
+  const SHARE_ICON = '<svg class="ico" viewBox="0 0 24 24" width="20" height="20" role="img" aria-label="공유"><path d="M12 15V3M8 7l4-4 4 4M8 10H6.5A1.5 1.5 0 0 0 5 11.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  async function install() {
+    if (installEvt) {   // 브라우저가 설치 창을 띄워 줄 수 있다
+      const e = installEvt; installEvt = null;
+      try { e.prompt(); const r = await e.userChoice; if (r && r.outcome === 'accepted') { installed = true; toast('설치했어요. 홈 화면에서 열 수 있어요'); } } catch (err) { /* 무시 */ }
+      return installBtns();
+    }
+    // 크롬이 아니어도(사파리, 삼성 인터넷, 파이어폭스, 다른 앱 안의 브라우저) 버튼은 늘 보이고, 그 브라우저에서 설치하는 법을 알려 준다
+    const ua = navigator.userAgent, ios = isIOS(), android = /Android/i.test(ua);
+    const samsung = /SamsungBrowser/i.test(ua), firefox = /Firefox|FxiOS/i.test(ua), inapp = /KAKAOTALK|NAVER\(|Line\/|Instagram|FBAN|FBAV|DaumApps/i.test(ua);
+    const safari = /Safari\//.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|EdgiOS|Edg\/|OPR\/|KAKAOTALK|NAVER|Line\/|Instagram|FBAN|FBAV|DaumApps|SamsungBrowser/i.test(ua);
+    const url = location.origin + location.pathname, steps = (list) => `<ol class="how">${list.map((x) => `<li>${x}</li>`).join('')}</ol>`;
+    const copy = `<div class="url-box"><code>${esc(url)}</code><button type="button" class="btn small ghost" id="copyUrl">주소 복사</button></div>`;
+    let title = '앱으로 설치하기', how;
+    if (ios && safari) {
+      title = '아이폰·아이패드에 설치하기';
+      how = steps([`사파리의 <b>공유 버튼</b> ${SHARE_ICON} 을 눌러요. 화면 아래(아이패드는 위)에 있고, 안 보이면 <b>⋯</b> 버튼을 먼저 눌러요.`, '목록을 아래로 내려 <b>홈 화면에 추가</b>를 눌러요.', '오른쪽 위의 <b>추가</b>를 누르면 홈 화면에 "카드 야구" 아이콘이 생겨요.']);
+    } else if (ios) {
+      title = '아이폰·아이패드에 설치하기';
+      how = steps([`이 브라우저의 <b>공유 버튼</b> ${SHARE_ICON} 을 눌러 <b>홈 화면에 추가</b>가 있으면 그것을 눌러요.`, '없으면 아래 주소를 복사해서 <b>사파리</b>에서 열어요.', '사파리에서 공유 버튼 → <b>홈 화면에 추가</b> → <b>추가</b>를 누르면 돼요.']) + copy;
+    } else if (android && inapp) {
+      how = steps(['이 화면의 <b>메뉴(⋮)</b>를 눌러 <b>다른 브라우저로 열기</b>를 눌러요.', '크롬이나 삼성 인터넷에서 열리면 위쪽의 <b>설치</b> 버튼을 다시 눌러요.'])
+        + '<p class="note">메뉴가 안 보이면 아래 주소를 복사해서 크롬이나 삼성 인터넷의 주소창에 붙여 넣어요.</p>' + copy;
+    } else if (android && samsung) {
+      how = steps(['화면 아래의 <b>메뉴(≡)</b>를 눌러요.', '<b>현재 페이지 추가</b>를 누르고 <b>홈 화면</b>을 골라요. (<b>앱 설치</b>가 보이면 그것을 눌러도 돼요.)', '<b>추가</b>를 누르면 홈 화면에 아이콘이 생겨요.']);
+    } else if (android && firefox) {
+      how = steps(['주소창 옆의 <b>메뉴(⋮)</b>를 눌러요.', '<b>홈 화면에 추가</b>(또는 <b>설치</b>)를 눌러요.', '<b>추가</b>를 누르면 홈 화면에 아이콘이 생겨요.']);
+    } else if (android) {
+      how = steps(['브라우저의 <b>메뉴(⋮ 또는 ≡)</b>를 눌러요.', '<b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 눌러요.', '<b>설치</b>를 누르면 홈 화면에 아이콘이 생겨요.']);
+    } else if (safari) {
+      title = '맥에 설치하기';
+      how = steps(['화면 맨 위 메뉴 막대에서 <b>파일</b> → <b>Dock에 추가</b>를 눌러요.', '<b>추가</b>를 누르면 Dock에 아이콘이 생겨요.']);
+    } else if (firefox) {
+      title = '컴퓨터에 설치하기';
+      how = '<p>파이어폭스는 앱으로 설치하는 기능이 없어요. 아래 주소를 <b>크롬</b>이나 <b>엣지</b>(맥은 <b>사파리</b>도 돼요)에서 열고 위쪽의 설치 버튼을 누르면 설치할 수 있어요.</p>' + copy;
+    } else {
+      title = '컴퓨터에 설치하기';
+      how = steps(['주소창 오른쪽 끝의 <b>설치 아이콘</b>을 눌러요.', '안 보이면 브라우저 메뉴(⋮)에서 <b>앱으로 설치</b>(또는 "카드 야구 리그 설치")를 눌러요.']) + '<p class="note">이미 설치했다면 그 앱을 열면 돼요.</p>';
+    }
+    await modal(`<h3>${title}</h3>${how}<p class="note">설치한 앱을 처음 열면 한 번 더 로그인해야 할 수 있어요. 게임 기록은 계정에 저장되어 있어서 그대로 이어져요.</p>
+      <div class="modal-actions"><button type="button" class="btn" data-v="ok">확인</button></div>`, (box) => {
+      const b = $('#copyUrl', box); if (!b) return;
+      b.onclick = async () => {
+        try { await navigator.clipboard.writeText(url); b.textContent = '복사했어요'; }
+        catch (e) { const r = document.createRange(); r.selectNodeContents($('code', box)); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); b.textContent = '주소를 길게 눌러 복사'; }
+      };
+    });
   }
 
   /* ---------- 시작 ---------- */
@@ -312,7 +370,7 @@ const UI = (() => {
     if (!st.league) st.league = League.create(1);
     const next = st.game ? null : League.advance(st.league, st.team);
     if (!st.game && !next) return seasonEnd();
-    show('scr-lobby'); topbar('#lobbyBar');
+    show('scr-lobby'); topbar('#lobbyBar', { install: true });
     const t = myTeam(), me = League.standings(st.league).find((r) => r.team.id === st.team);
     const opp = next ? teamById(next.h === st.team ? next.a : next.h) : null;
     $('#lobby').innerHTML = `
@@ -356,7 +414,7 @@ const UI = (() => {
         <div class="viewsw" role="group" aria-label="보기 방식"><span>보기</span>
           <button type="button" aria-pressed="${!byGrade}" data-view="all">한꺼번에</button><button type="button" aria-pressed="${byGrade}" data-view="grade">등급별</button></div>
       </div>
-      <p class="hint">${tab === 'mine' ? '카드 아래 두 줄은 이번 시즌 기록이에요. 카드를 누르면 더 자세한 기록을 보고, 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
+      <p class="hint">${tab === 'mine' ? '카드 아래 두 줄은 이번 시즌 기록이에요(하고 있는 경기도 바로 들어가요). 카드를 누르면 더 자세한 기록을 보고, 코인으로 능력치를 올리고, 타순과 선발 투수를 바꿀 수 있어요.' : '아직 없는 카드는 어둡게 보여요. 상점에서 선수팩을 사면 모을 수 있어요.'}</p>
       <div class="rost-body" id="grid"></div>`;
     const body = $('#grid');
     // 제목이 붙은 카드 묶음
@@ -505,7 +563,7 @@ const UI = (() => {
       </section>
       <section><h2 class="sec">순위</h2>${standingsHTML(League.standings(lg))}
         <p class="hint">승률은 승 ÷ (승 + 패)로 계산하고, 9회까지 동점이면 무승부예요.</p></section>
-      <section><div class="stat-head"><h2 class="sec">팀 기록</h2><button type="button" class="btn small ghost" data-go="stats">선수 기록 보기</button></div>${teamStatsHTML(Stats.table(lg), true)}</section>
+      <section><div class="stat-head"><h2 class="sec">팀 기록</h2><button type="button" class="btn small ghost" data-go="stats">선수 기록 보기</button></div>${teamStatsHTML(Stats.table(liveLg()), true)}</section>
       ${recent ? `<section><h2 class="sec">최근 내 경기</h2><ul class="recent">${recent}</ul></section>` : ''}`;
     $('#play').onclick = () => { Sfx.unlock(); Sfx.click(); playLeague(); };
   }
@@ -552,7 +610,7 @@ const UI = (() => {
     show('scr-stats'); topbar('#statsBar', { back: true, title: '기록' });   // 좁은 화면에서 제목이 잘리지 않게 짧게 (시즌은 아래에 적는다)
     const tabs = [['team', '팀 기록'], ['bat', '타자 기록'], ['pit', '투수 기록']].map(([k, n]) => `<button type="button" role="tab" aria-selected="${tab === k}" data-tab="${k}">${n}</button>`).join('');
     const scope = tab === 'team' ? '' : `<div class="viewsw"><button type="button" aria-pressed="${mine}" data-scope="mine">내 팀</button><button type="button" aria-pressed="${!mine}" data-scope="all">리그 전체</button></div>`;
-    const body = tab === 'team' ? teamStatsHTML(Stats.table(lg)) : playerStatsHTML(tab, Stats.players(lg, mine ? st.team : null)[tab]);
+    const now = liveLg(), body = tab === 'team' ? teamStatsHTML(Stats.table(now)) : playerStatsHTML(tab, Stats.players(now, mine ? st.team : null)[tab]);
     const note = tab === 'team' ? '타율 = 안타 ÷ 타수 · 방어율 = 자책점 × 9 ÷ 이닝 · 출루율 = (안타 + 볼넷) ÷ 타석 · 장타율 = 루타 ÷ 타수 · OPS = 출루율 + 장타율 · WHIP = (볼넷 + 피안타) ÷ 이닝'
       : tab === 'bat' ? '머리글을 누르면 그 기록 순서로 볼 수 있어요. * 는 규정 타석(팀 경기 수 × 3.1)을 아직 못 채운 선수예요.'
         : '머리글을 누르면 그 기록 순서로 볼 수 있어요. * 는 규정 이닝(팀 경기 수 × 1)을 아직 못 채운 선수예요. 실책으로 나간 주자의 득점은 자책점에 넣지 않아요.';
@@ -560,17 +618,34 @@ const UI = (() => {
       <div class="rost-head"><div class="tabs" role="tablist">${tabs}</div>${scope}</div>
       ${body}
       <p class="hint">${note}</p>
-      <p class="hint">시즌 ${lg.season} 기록이에요. 다른 팀끼리의 경기도 9회를 자동으로 진행해서 기록을 쌓아요.${kept < played ? ` 기록은 이 기능이 생긴 뒤의 경기부터 쌓여서, 내 팀은 ${played}경기 가운데 ${kept}경기만 들어 있어요.` : ''}</p>`;
+      <p class="hint">시즌 ${lg.season} 기록이에요.${now !== lg ? ' 지금 하고 있는 경기의 기록도 바로 들어가요(승패는 경기가 끝나면 붙어요).' : ''} 다른 팀끼리의 경기도 9회를 자동으로 진행해서 기록을 쌓아요.${kept < played ? ` 기록은 이 기능이 생긴 뒤의 경기부터 쌓여서, 내 팀은 ${played}경기 가운데 ${kept}경기만 들어 있어요.` : ''}</p>`;
     $$('[data-tab]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsPage(b.dataset.tab); }; });
     $$('[data-scope]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsScope = b.dataset.scope; statsPage(tab); }; });
     $$('[data-sort]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsSort[tab] = b.dataset.sort; statsPage(tab); }; });
   }
+  /* 하고 있는 경기의 기록도 바로 보여 준다 (경기가 끝나야 시즌 기록에 합쳐지지만, 그 전에도 화면에는 더해서 적는다. 승패만 경기가 끝난 뒤에 붙는다) */
+  const liveBox = () => { const g = st.game; return g && g.box && g.ros && g.teams ? g : null; };
+  // 하고 있는 경기의 기록지에서 내 선수의 줄 (없으면 null)
+  function liveRow(id) {
+    const g = liveBox(); if (!g) return null;
+    const t = g.teams.indexOf(st.team); if (t < 0) return null;
+    const i = g.ros[t].batters.findIndex((b) => b.id === id);
+    return i >= 0 ? g.box.bat[t][i] : g.ros[t].pitcher.id === id ? g.box.pit[t] : null;
+  }
+  // 하고 있는 경기까지 더한 시즌 기록 (기록 화면과 리그 화면의 표에 쓴다. 저장된 기록은 건드리지 않는다)
+  function liveLg() {
+    const lg = st.league, g = liveBox();
+    if (!lg || !g || !g.box.bat.some((tm) => tm.some((row) => row[1]))) return lg;
+    const copy = { stats: JSON.parse(JSON.stringify(lg.stats || {})) };
+    Stats.merge(copy, { teams: g.teams, ids: Stats.idsOf(g), box: g.box, R: [0, 0] });
+    return Object.assign({}, lg, { stats: copy.stats });
+  }
   // 내 팀에서 뛴 이번 시즌 기록 (없으면 null)
   function myRec(id) {
     const c = cardById(id), lg = st.league;
-    if (!st.owned[id] || !lg || !lg.stats || !lg.stats[st.team]) return null;
-    const r = c.kind === 'bat' ? Stats.batOf(lg, st.team, id) : Stats.pitOf(lg, st.team, id);
-    return (c.kind === 'bat' ? r.pa : r.g) ? r : null;
+    if (!st.owned[id] || !lg) return null;
+    const row = liveRow(id), r = c.kind === 'bat' ? Stats.batOf(lg, st.team, id, row) : Stats.pitOf(lg, st.team, id, row);
+    return (c.kind === 'bat' ? r.pa : r.g || r.outs || r.h || r.bb) ? r : null;
   }
   // 선수단 카드에 적는 이번 시즌 기록 두 줄: 타자는 타율 / 홈런·타점, 투수는 방어율 / 승패·삼진 (아직 뛴 적이 없으면 –)
   function recOf(id) {
@@ -583,7 +658,7 @@ const UI = (() => {
   // 선수 상세 창에 적는 이번 시즌 기록
   function seasonLine(id) {
     const r = myRec(id);
-    if (!r) return st.league && st.league.stats && st.league.stats[st.team] && st.owned[id] ? '<p class="season">이번 시즌에는 아직 경기에 나가지 않았어요.</p>' : '';
+    if (!r) return st.league && ((st.league.stats && st.league.stats[st.team]) || liveBox()) && st.owned[id] ? '<p class="season">이번 시즌에는 아직 경기에 나가지 않았어요.</p>' : '';
     const cells = cardById(id).kind === 'bat'
       ? [['타율', f3(r.avg), 1], ['출루율', f3(r.obp)], ['장타율', f3(r.slg)], ['OPS', f3(r.ops)], ['경기', r.g], ['타수', r.ab], ['안타', r.h], ['2루타', r.d], ['3루타', r.t], ['홈런', r.hr], ['타점', r.rbi], ['득점', r.r], ['볼넷', r.bb], ['삼진', r.so]]
       : [['방어율', f2(r.era), 1], ['WHIP', f2(r.whip)], ['승', r.w], ['패', r.l], ['경기', r.g], ['이닝', Stats.ip(r.outs)], ['탈삼진', r.so], ['볼넷', r.bb], ['피안타', r.h], ['피홈런', r.hr], ['실점', r.r], ['자책점', r.er]];
@@ -827,7 +902,7 @@ const UI = (() => {
       };
     }, { sticky: true });
   }
-  const repaintName = () => { titleNote(); if (current === 'scr-lobby') topbar('#lobbyBar'); };
+  const repaintName = () => { titleNote(); if (current === 'scr-lobby') topbar('#lobbyBar', { install: true }); };
   // 계정 창: 닉네임 바꾸기, 로그아웃
   async function account() {
     const u = Store.user();
@@ -905,6 +980,7 @@ const UI = (() => {
       if (act && act.dataset.act === 'cast') { Sfx.unlock(); Sfx.click(); castPanel(); }
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
       if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }
+      if (act && act.dataset.act === 'install') { Sfx.unlock(); Sfx.click(); install(); }
       if (e.target.id === 'btnReset') askReset();
     });
     // 첫 터치에 목소리를 깨워 둔다 (그래야 경기 중에 스스로 말할 수 있는 기기가 있다)
@@ -915,6 +991,11 @@ const UI = (() => {
       if (document.hidden) Store.flush(); else Store.refresh();
     });
     window.addEventListener('pagehide', () => Store.flush());
+    // 설치: 브라우저가 설치할 수 있다고 알려 주면 그 창을 쥐고 있다가 "설치" 버튼을 누를 때 띄운다
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; installBtns(); });
+    window.addEventListener('appinstalled', () => { installEvt = null; installed = true; installBtns(); });
+    try { window.matchMedia('(display-mode: standalone)').addEventListener('change', installBtns); } catch (e) { /* 무시 */ }
+    installBtns();
     window.addEventListener('online', () => Store.refresh(true));
     let rz = 0;
     window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (current !== 'scr-game') drawBg(); }, 120); });

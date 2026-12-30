@@ -370,10 +370,11 @@ const Game = (() => {
   // 중계석에 지금 상황을 알린다 (연습 때는 중계가 없다)
   function talk(name, x) {
     if (cfg.practice) return;
+    const nx = (g.idx[g.half] + 1) % 9;   // 다음 타자 (대기 타석)
     Cast.event(name, Object.assign({
       inn: g.inn, half: g.half, outs: g.outs, b: g.b, s: g.s, bases: g.bases.map((v) => v != null), R: g.R.slice(), me: g.me, mine: meBat(),
       away: teamById(g.teams[0]), home: teamById(g.teams[1]), bt: batter(), pit: pitcher(), order: g.idx[g.half] + 1, pits: g.ros.map((r) => r.pitcher.name),
-      pc: g.pc[1 - g.half], memo: g.cm,
+      pc: g.pc[1 - g.half], memo: g.cm, E: g.E.slice(), deck: batRos().batters[nx], sdeck: seasonBat(g.half, nx),
       sbat: seasonBat(g.half, g.idx[g.half]), spit: seasonPit(1 - g.half), spits: [seasonPit(0), seasonPit(1)], tpit: g.box ? Stats.pit(g.box.pit[1 - g.half]) : null, season,
     }, x));
   }
@@ -408,6 +409,7 @@ const Game = (() => {
     S.phase = 'idle'; S.pitch = null; S.swing = null; S.cpuSwing = null; S.ball = null; S.play = null; S.pitT0 = -1; S.trail = [];
     hud();
     persist();
+    talk('wait');   // 다음 공을 기다린다: 중계는 이 틈에 선수와 경기 이야기를 이어 간다
     const chat = Cast.hold || 0;   // 중계가 주고받는 이야기를 마칠 때까지 기다려 주었으면 하는 시간
     if (meBat()) {
       const hold = S.hold || 0, upTo = Math.max(S.wait || 0, chat); S.hold = 0; S.wait = 0;
@@ -422,6 +424,7 @@ const Game = (() => {
     const now = performance.now();
     p.tRelease = now + WINDUP * Art.RELEASE; p.dur = FLIGHT_K / p.kmh * 1000; p.tArrive = p.tRelease + p.dur;
     S.pitch = p; S.phase = 'windup'; S.pitT0 = now; S.swing = null; S.cpuSwing = null; S.trail = [];
+    talk('windup');   // 투구 동작에 들어갔다: 중계는 하던 이야기를 접고 공을 본다
     if (!meBat()) {
       p.cpu = cpuDecide(p);
       if (p.cpu.swing) S.cpuSwing = { t0: p.tArrive - SWING_LEAD + (p.cpu.contact ? 0 : p.cpu.dtv) };
