@@ -1,7 +1,7 @@
 // sw.js — 홈 화면 앱으로 깔았을 때 인터넷 없이도 실행되게, 게임 파일을 기기에 저장해 둔다
 'use strict';
 
-const CACHE = 'card-baseball-v15';
+const CACHE = 'card-baseball-v16';
 // 중계 목소리 묶음(voice/*.bin)은 크고 잘 바뀌지 않아서 따로 둔다. 게임을 새 판으로 바꿔도 다시 받지 않는다
 const VOICE = 'card-baseball-voice';
 const FILES = [
@@ -33,8 +33,9 @@ self.addEventListener('fetch', (e) => {
       return res;
     }).catch(() => c.match(req, { ignoreSearch: true }).then((r) => r || Response.error()))));
   } else if (url.origin === self.location.origin) {
-    // 게임 파일: 인터넷이 되면 새 것을 받아 바꿔 두고, 안 되면 저장해 둔 것을 쓴다
-    e.respondWith(fetch(req).then(keep).catch(() => caches.match(req, { ignoreSearch: true, ignoreVary: true }).then((r) => r || (req.mode === 'navigate' ? caches.match('index.html') : Response.error()))));
+    // 게임 파일: 인터넷이 되면 새 것을 받아 바꿔 두고, 안 되면 저장해 둔 것을 쓴다.
+    // 브라우저가 몇 분 전에 받아 둔 것을 그대로 쓰지 않게 서버에 새 판이 있는지 꼭 물어본다 (no-cache: 바뀌지 않았으면 다시 받지는 않는다)
+    e.respondWith(fetch(req, { cache: 'no-cache' }).catch(() => fetch(req)).then(keep).catch(() => caches.match(req, { ignoreSearch: true, ignoreVary: true }).then((r) => r || (req.mode === 'navigate' ? caches.match('index.html') : Response.error()))));
   } else if (/(^|\.)fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
     // 글꼴: 저장해 둔 것이 있으면 그것부터
     e.respondWith(caches.match(req, { ignoreVary: true }).then((r) => r || fetch(req).then(keep)));
