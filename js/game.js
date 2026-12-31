@@ -856,10 +856,21 @@ const Game = (() => {
     measure();
   }
   const minChar = () => 34 * clamp(W / 800, 0.62, 1.15);
+  // 3D 화면: 구장과 선수와 공은 아래에 깔린 WebGL 캔버스(#cv3)에 그리고, 이 캔버스(#cv)에는 존·표시·불꽃만 그린다
+  let R3 = null, r3tried = false, cv3 = null, q3 = null;
+  function use3d() {
+    if (!G3.on()) return null;
+    if (!r3tried) {
+      r3tried = true; cv3 = document.createElement('canvas'); cv3.id = 'cv3'; cv3.setAttribute('aria-hidden', 'true');
+      cv.parentNode.insertBefore(cv3, cv); R3 = G3.create(cv3); if (!R3) { cv3.remove(); cv3 = null; }
+    }
+    return R3 && !R3.isLost() ? R3 : null;
+  }
   function drawChar(e) {
     const p = Field.proj(e.x, e.y, e.z || 0);
     if (p.d < 3) return;
     const sc = Math.max(p.k * 6.1, minChar() * Field.cam.t) / 100 * (e.boost || 1);
+    if (q3) { q3.chars.push(Object.assign({}, e, { z: e.z || 0, sc, k: p.k, outline: clamp(1.5 / sc, 1.3, 4) * 0.62 })); return; }
     ctx.save(); ctx.translate(p.x, p.y); ctx.scale(e.mir ? -sc : sc, sc);
     if (e.alpha != null) ctx.globalAlpha = e.alpha;
     (e.fig ? Art.figure : Art.chibi)(ctx, Object.assign({ lw: clamp(1.5 / sc, 1.3, 4) }, e));
@@ -946,12 +957,23 @@ const Game = (() => {
     S.ld += clamp(batLoad(now) - S.ld, -dt * 5, dt * 9);
     const o = Art.batSide({ ld: S.ld, sw: swingProg(meBat() ? S.swing : S.cpuSwing, now), cy: pc ? -Field.zoneWorld(pc.zx, pc.zy)[2] / u : null, time: now / 1000 });
     ctx.save(); ctx.globalAlpha = alpha; ctx.translate(p.x, p.y); ctx.scale(side < 0 ? -sc : sc, sc);
+    if (q3) {
+      q3.chars.push(Object.assign(o, { x: -side * bx, y: 0.2, z: 0, sc, k: p.k, fig: true, alpha, look: lookOf(bt), team: teamById(g.teams[g.half]), num: bt.no, mir: side < 0, outline: clamp(3.2 / sc, 0.9, 2) * 0.62 }));
+      const b = o.bat;      // 스윙 잔상은 이 캔버스에 그린다
+      if (b.trail && b.trail.length > 1) {
+        ctx.beginPath(); b.trail.forEach((q, i) => { if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
+        for (let i = b.trail.length - 1; i >= 0; i--) ctx.lineTo(b.trail[i][2], b.trail[i][3]);
+        ctx.closePath(); ctx.fillStyle = 'rgba(255,255,255,' + (b.fade == null ? 0.3 : b.fade).toFixed(3) + ')'; ctx.fill();
+      }
+      ctx.restore(); return;
+    }
     Art.figure(ctx, Object.assign(o, { look: lookOf(bt), team: teamById(g.teams[g.half]), num: bt.no, mir: side < 0, lw: clamp(3.2 / sc, 0.9, 2) }));
     ctx.restore();
   }
   function drawBallAt(pos, big) {
     const p = Field.proj(pos[0], pos[1], pos[2]); if (p.d < 1) return;
     const sh = Field.proj(pos[0], pos[1], 0), r = Math.max(big ? 3.2 : 2.4, p.k * 0.17);
+    if (q3) { if (ctx.globalAlpha > 0.3) q3.balls.push({ pos: [pos[0], pos[1], pos[2]], r, k: p.k, k0: sh.k }); return p; }
     ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(sh.x, sh.y, Math.max(2, sh.k * 0.2), Math.max(1, sh.k * 0.07), 0, 0, 6.3); ctx.fill();
     Art.drawBall(ctx, p.x, p.y, r, Math.max(0.6, r * 0.12));
     return p;
@@ -962,7 +984,10 @@ const Game = (() => {
     Field.setSize(W, H, pad, padTop);   // 다른 화면의 배경도 같은 경기장을 그리므로, 크기는 매번 경기 화면 것으로 맞춘다
     Field.setCam(S.camT);
     const tA = teamById(g.teams[0]), tH = teamById(g.teams[1]), camU = Field.cam.t;
-    Field.draw(ctx, { time: t, cheer: S.cheer, board: { l: tA.abbr, r: tH.abbr, ls: g.R[0], rs: g.R[1], hr: !!S.hr } });
+    const board = { l: tA.abbr, r: tH.abbr, ls: g.R[0], rs: g.R[1], hr: !!S.hr }, R = use3d();
+    if (cv3) cv3.hidden = !R;
+    q3 = R ? { chars: [], balls: [] } : null;
+    if (R) ctx.clearRect(0, 0, W, H); else Field.draw(ctx, { time: t, cheer: S.cheer, board });
     const fT = teamById(g.teams[1 - g.half]), bT = teamById(g.teams[g.half]), pit = pitcher(), list = [];
     // 수비수
     for (const pos in S.fielders) {
@@ -1041,6 +1066,7 @@ const Game = (() => {
       ctx.fillRect(f.x + f.vx * te, f.y + f.vy * te + 90 * te * te, 3.2, 3.2);
     });
     ctx.globalAlpha = 1;
+    if (q3) { G3.scene(R, { W, H, dpr, cam: Field.cam, time: t, cheer: S.cheer, board, mound: 1 - camU, chars: q3.chars, balls: q3.balls }); q3 = null; }
   }
   function frame(now) {
     if (!active) return;

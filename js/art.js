@@ -564,6 +564,8 @@ const Art = (() => {
       return [Math.cos(e) * Math.cos(p), -Math.sin(e) + Math.cos(e) * Math.sin(p) * 0.2];
     };
     const G = Gs(sw), v = Vs(sw);
+    // 3D 로 그릴 때 쓰는 방망이의 진짜 방향 (x 플레이트 쪽, y 위, z 카메라 쪽)
+    const p3 = rad(kf(sw, [[0, 140 + back * 3 + w1 * 4], [0.3, 100], [0.45, 46], [0.6, 0], [0.8, -70], [1, -165]])), e3 = rad(kf(sw, [[0, 50 - back * 3 + w2 * 3], [0.3, 24], [0.45, 8], [0.6, 0], [0.8, 30], [1, 38]]));
     const chest = K([[0, [3 - back * 2 + plant * 1.5, -52 + w2 * 0.6]], [0.3, [5, -51.5]], [0.6, [7, -52.5]], [1, [6, -54.5]]]);
     const hold = K([[0, 1], [0.26, 0]]);      // 준비 자세의 팔 모양을 얼마나 지키는가
     const pose = {
@@ -582,7 +584,7 @@ const Art = (() => {
       rR: K([[0.3, 1], [0.45, 0.72], [0.6, 1]]),                            // 휘두르는 중간에는 팔이 이쪽을 향해 짧아 보인다
       eR: [K([[0, -0.3], [0.6, 0.15], [0.8, 0.8], [1, 1]]), K([[0, 1], [0.6, 1], [1, -0.25]])], eL: [0.2, 1],
     };
-    const bat = { at: [G[0] - v[0] * 2, G[1] - v[1] * 2], v: [v[0] * BAT_LEN, v[1] * BAT_LEN], lay: sw < 0.84 ? 'f' : 'b' };
+    const bat = { at: [G[0] - v[0] * 2, G[1] - v[1] * 2], v: [v[0] * BAT_LEN, v[1] * BAT_LEN], lay: sw < 0.84 ? 'f' : 'b', d3: [Math.cos(e3) * Math.cos(p3), Math.sin(e3), Math.cos(e3) * Math.sin(p3)] };
     if (sw > 0.2 && sw < 0.97) {
       bat.trail = [];
       for (let i = 0; i < 9; i++) {
@@ -616,9 +618,12 @@ const Art = (() => {
       head: 'helmet', mitts: '#f2f2f2',
     };
   })();
-  function cardFigure(ctx, card, team, lw) {
+  const cardSpec = (card) => (card.kind === 'bat' ? CARD_BAT : { pose: Object.assign(pitchSide(0.63), { zoom: 1 }), glove: 'L', ball: 'R' });
+  // yaw: 3D 로 그릴 때 몸을 돌리는 각도(라디안). 3D 를 쓰지 않으면 2D 그림으로 그린다
+  function cardFigure(ctx, card, team, lw, yaw) {
     const left = card.hand === 'L';
-    const o = card.kind === 'bat' ? CARD_BAT : { pose: Object.assign(pitchSide(0.63), { zoom: 1 }), glove: 'L', ball: 'R' };
+    const o = cardSpec(card);
+    if (typeof G3 !== 'undefined' && G3.cardFigure(ctx, card, team, o, yaw)) return;
     ctx.save(); if (left) ctx.scale(-1, 1);
     if (card.kind !== 'bat') ctx.translate(-4, 0);
     figure(ctx, Object.assign({ look: lookOf(card), team, num: card.no, lw: lw || 1.7, hs: 0.9, mir: left }, o));
@@ -632,7 +637,7 @@ const Art = (() => {
     R: ['#dcefff', '#4a90f0', '#0c2a66'],
     C: ['#f1f3f6', '#9aa7b8', '#38445a'],
   };
-  function cardArt(canvas, card, team) {
+  function cardArt(canvas, card, team, yaw) {
     const ctx = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
     const [c0, c1, c2] = GRADE_BG[card.g];
     const g = ctx.createRadialGradient(w / 2, h * 0.42, 4, w / 2, h * 0.5, w * 0.8);
@@ -649,9 +654,9 @@ const Art = (() => {
     // 캐릭터
     const sc = h / 112;
     ctx.save(); ctx.translate(w / 2 + (card.kind === 'bat' ? (card.hand === 'L' ? -9 : 9) * sc : 0), h * 0.965); ctx.scale(sc, sc);
-    cardFigure(ctx, card, team, 1.7);
+    cardFigure(ctx, card, team, 1.7, yaw);
     ctx.restore();
   }
 
-  return { chibi, figure, pitchSide, batSide, runPose, cardFigure, cardArt, drawBall, READY, STAND, RELEASE, BAT_LEN, kf };
+  return { chibi, figure, pitchSide, batSide, runPose, cardFigure, cardArt, drawBall, READY, STAND, RELEASE, BAT_LEN, kf, ik, SKIN, HAIR, face: drawFace };
 })();

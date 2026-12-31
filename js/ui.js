@@ -45,7 +45,8 @@ const UI = (() => {
     if (!w || !h) return;
     c.width = Math.round(w * d); c.height = Math.round(h * d);
     const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0);
-    Field.setSize(w, h); Field.setCam(1); Field.draw(x, { time: 0 });
+    Field.setSize(w, h); Field.setCam(1);
+    if (!G3.fieldImage(x, w, h, d)) Field.draw(x, { time: 0 });
   }
   function drawChibi(canvas, card, team, scale, dx = 0) {
     const x = canvas.getContext('2d');
@@ -89,6 +90,23 @@ const UI = (() => {
       <div class="card-tag">${esc(tagOf(base))}</div>`;
     Art.cardArt($('canvas', el), base, team);
     return el;
+  }
+  // 카드 자세히 보기: 3D 선수가 천천히 좌우로 돌고, 손가락으로 밀어 돌려 볼 수 있다
+  function spinCard(cv, card) {
+    if (!cv || !G3.on()) return;
+    const team = myTeam() || TEAMS[0], t0 = performance.now();
+    let own = 0, drag = null;
+    const tick = (now) => {
+      if (!cv.isConnected || !G3.on()) return;
+      requestAnimationFrame(tick);
+      Art.cardArt(cv, card, team, drag ? own : own + Math.sin((now - t0) / 1000 * 1.1) * 0.42);
+    };
+    cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
+    cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, own }; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ } });
+    cv.addEventListener('pointermove', (e) => { if (drag) own = clamp(drag.own + (e.clientX - drag.x) * 0.014, -0.85, 0.85); });
+    const up = () => { drag = null; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    requestAnimationFrame(tick);
   }
   function topbar(sel, o = {}) {
     const t = myTeam();
@@ -299,6 +317,7 @@ const UI = (() => {
       </div></div>
       <button type="button" class="btn ghost" id="packAuto">눌러서 뜯기</button></div>`);
     const pack = $('#pack'), my = flow;
+    G3.pack(pack, { c1: c.c1, c2: c.c2, c3: c.c3, en: o.en, count: o.count, cap: t.cap });      // 3D 로 그릴 수 있으면 봉지를 입체로 바꾼다
     let p = 0, drag = false, done = false;
     const open = () => {
       if (done) return; done = true; Sfx.rip();
@@ -451,6 +470,7 @@ const UI = (() => {
         <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 · 능력치 · 타순 바꾸기</span></button>
         <button type="button" class="mcard" data-go="shop"><b>상점</b><span>선수팩 사기 · 새 선수 영입</span></button>
         <button type="button" class="mcard" data-go="stats"><b>기록</b><span>타율 · 방어율 · 순위</span></button>
+        ${G3.supported() ? `<button type="button" class="view-sw" data-act="view">화면 <b>${st.flat ? '2D' : '3D'}</b> · 누르면 ${st.flat ? '3D' : '2D'}로 바꿔요</button>` : ''}
       </div>`;
     // 대표 선수 3명
     const ids = Object.keys(st.owned).sort((a, b) => GRADES[cardById(b).g].rank - GRADES[cardById(a).g].rank).slice(0, 3);
@@ -564,7 +584,7 @@ const UI = (() => {
             <button type="button" class="btn ghost" data-v="close">닫기</button>`;
         box.innerHTML = `<div class="detail${picking ? ' picking' : ''}"><div class="detail-card"></div><div class="detail-side">
           <h3>${esc(base.name)} <small>${GRADES[base.g].name}</small></h3>${picking ? '' : seasonLine(id)}${side}</div></div>`;
-        $('.detail-card', box).appendChild(cardEl(id));
+        $('.detail-card', box).appendChild(cardEl(id)); spinCard($('.detail-card canvas', box), cardById(id));
       };
       box.onclick = (e) => {
         const hit = (k) => e.target.closest(`[data-${k}]`);
@@ -839,8 +859,10 @@ const UI = (() => {
         <div class="modal-actions col"><button type="button" class="btn" data-v="go">계속하기</button>
         <button type="button" class="btn ghost" data-v="sound">${st.sound ? '소리 끄기' : '소리 켜기'}</button>
         <button type="button" class="btn ghost" data-v="cast">중계 설정</button>
+        ${G3.supported() ? `<button type="button" class="btn ghost" data-v="view">${st.flat ? '3D 화면으로 보기' : '2D 화면으로 보기'}</button>` : ''}
         <button type="button" class="btn ghost" data-v="exit">로비로 나가기</button></div>`);
       if (v === 'sound') { toggleSound(); continue; }
+      if (v === 'view') { toggleView(); continue; }
       if (v === 'cast') { await castPanel(); continue; }
       if (!gameOpts || current !== 'scr-game') return;   // 그 사이 서버 저장을 불러와 경기를 떠났다
       if (v === 'exit') { Store.save(true); gameOpts = null; return lobby(); }
@@ -1115,7 +1137,10 @@ service cloud.firestore {
       <p class="inst">${[nb && `후보 타자 <b>${nb}명</b>`, np && `후보 투수 <b>${np}명</b>`].filter(Boolean).join('과 ')}이 팀에 들어왔어요. 경기 중에 <b>교체</b> 버튼을 누르면 대타를 내거나 투수를 바꿀 수 있어요. 투수는 공을 많이 던지면 지치니까, 지치면 바꿔 주세요.</p>
       <div class="cards gift"></div><div class="modal-actions"><button type="button" class="btn" data-v="ok">확인</button></div>`, (box) => { ids.forEach((id) => $('.gift', box).appendChild(cardEl(id))); });
   }
-  function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Cast.set(st.sound); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
+  // 3D 화면(기본)과 2D 화면을 오간다. 고른 것은 저장한 게임에 함께 남는다
+  function syncView() { const was = G3.pref(); G3.setPref(!st.flat); if (was !== G3.pref()) { drawTitleArt(); if (current !== 'scr-game') drawBg(); } }
+  function toggleView() { st.flat = !st.flat; syncView(); Store.save(); Sfx.click(); toast(st.flat ? '2D 화면으로 바꿨어요' : '3D 화면으로 바꿨어요'); }
+  function toggleSound() { st.sound = !st.sound; Sfx.set(st.sound); Cast.set(st.sound); syncView(); Store.save(); if (st.sound) Sfx.click(); else songBtn(false); }
   /* ---------- 중계 설정: 켜고 끄기, 캐스터·해설위원 목소리 고르기 ---------- */
   function castPanel() {
     let seen = '', watch = 0;
@@ -1248,7 +1273,7 @@ service cloud.firestore {
   async function login() {
     const r = await authModal();
     if (!r) return false;
-    st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
+    st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); titleNote();
     toast(r === 'moved' ? '이 기기에서 하던 게임을 계정으로 옮겼어요' : r === 'server' ? '저장된 게임을 불러왔어요' : `${who()} 감독님, 환영해요`);
     return true;
   }
@@ -1263,7 +1288,7 @@ service cloud.firestore {
       <div class="modal-actions col"><button type="button" class="btn ghost" data-v="account">계정의 게임으로</button>
         <button type="button" class="btn ghost" data-v="device">이 기기의 게임으로</button></div>`, null, { sticky: true });
     if (!v) return;   // 고르지 않고 닫혔으면 다음에 다시 묻는다
-    if (Store.settleAside(v === 'device')) { st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote(); toast('이 기기의 게임을 계정으로 옮겼어요'); }
+    if (Store.settleAside(v === 'device')) { st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); titleNote(); toast('이 기기의 게임을 계정으로 옮겼어요'); }
   }
   // 닉네임이 아직 없을 때 (정해야 넘어간다)
   function nickModal() {
@@ -1338,7 +1363,7 @@ service cloud.firestore {
       if (v !== 'yes') return;
       await Store.signOut(true);
     }
-    st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); show('scr-title'); titleNote(); toast('로그아웃했어요');
+    st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); show('scr-title'); titleNote(); toast('로그아웃했어요');
   }
   async function askReset() {
     const v = await modal(`<h3>처음부터 다시 할까요?</h3><p>지금까지 모은 선수 카드, 코인, 리그 기록이 모두 지워져요. 되돌릴 수 없어요.</p>
@@ -1365,7 +1390,7 @@ service cloud.firestore {
             // 로그인은 돼 있는데 이 기기에 사본이 없다 → 서버에서 가져와야 시작할 수 있다
             toast('저장된 게임을 불러오는 중이에요');
             try { await Store.attach(); } catch (e) { toast(authMsg(e)); return; }
-            st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
+            st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); titleNote();
           }
           await pickGame();
           if (!st.nick) { await nickModal(); titleNote(); }
@@ -1382,6 +1407,7 @@ service cloud.firestore {
       if (act && act.dataset.act === 'song') toggleSong();
       if (act && act.dataset.act === 'cast') { Sfx.unlock(); Sfx.click(); castPanel(); }
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
+      if (act && act.dataset.act === 'view') { Sfx.unlock(); toggleView(); const again = { 'scr-lobby': lobby, 'scr-league': league, 'scr-shop': shop, 'scr-roster': () => roster('mine'), 'scr-stats': () => statsPage() }[current]; if (again) again(); }
       if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }
       if (act && act.dataset.act === 'gifts') { Sfx.unlock(); Sfx.click(); giftOpen(); }
       if (act && act.dataset.act === 'install') { Sfx.unlock(); Sfx.click(); install(); }
@@ -1410,11 +1436,11 @@ service cloud.firestore {
     window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (current !== 'scr-game') drawBg(); }, 120); });
   }
   function boot(hot) {
-    st = Store.load(); Sfx.set(st.sound); Cast.set(st.sound);
+    st = Store.load(); Sfx.set(st.sound); Cast.set(st.sound); syncView();
     wire(); drawTitleArt(); drawBg(); titleNote();
     // 로그인 계정: 다른 기기에서 저장한 게임이 서버에 있으면 그것으로 바꾼다
     Store.onServer = () => {
-      st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
+      st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); titleNote();
       if (current === 'scr-title') return;
       leaveGame(); enter(); toast('다른 기기에서 저장한 게임을 불러왔어요');
     };
@@ -1422,7 +1448,7 @@ service cloud.firestore {
     Store.refresh(true);
     Store.onSettled = () => { if (current === 'scr-lobby') gifts(); };   // 로비에서 기다리고 있었으면 이제 선물을 준다
     Store.initCloud(() => !Game.active, () => {
-      st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); titleNote();
+      st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); titleNote();
       if (current !== 'scr-title') enter();
       toast('저장해 둔 게임을 불러왔어요');
     });
