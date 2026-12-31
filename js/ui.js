@@ -1438,6 +1438,8 @@ service cloud.firestore {
   function boot(hot) {
     st = Store.load(); Sfx.set(st.sound); Cast.set(st.sound); syncView();
     wire(); drawTitleArt(); drawBg(); titleNote();
+    // 사람 모델 파일이 다 오면 선수 그림을 다시 그린다
+    G3.whenReady(() => { drawTitleArt(); const again = { 'scr-lobby': lobby, 'scr-roster': () => roster('mine') }[current]; if (again && $('#modal').hidden) again(); });
     // 로그인 계정: 다른 기기에서 저장한 게임이 서버에 있으면 그것으로 바꾼다
     Store.onServer = () => {
       st = Store.state; Sfx.set(st.sound); Cast.set(st.sound); syncView(); titleNote();
