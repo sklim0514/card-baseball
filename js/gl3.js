@@ -116,7 +116,8 @@ const G3 = (() => {
       float l = 1.0;
       if (uLit > 0.5) {
         float d = dot(normalize(vNor), uLight);
-        l = 0.64 + 0.3 * smoothstep(-0.12, 0.2, d) + 0.1 * smoothstep(0.55, 0.8, d);
+        float hl = d * 0.5 + 0.5;
+        l = 0.5 + 0.58 * hl * hl;
       }
       gl_FragColor = vec4(base * l * a, a);
     }`;
@@ -149,7 +150,8 @@ const G3 = (() => {
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; });
     const M = {
       sphere: mesh(sphereMesh(16, 10)), lo: mesh(sphereMesh(10, 6)), dome: mesh(sphereMesh(18, 6, 0, 1.62)), helm: mesh(sphereMesh(18, 8, 0, 2.0)), rbox: mesh(rboxMesh(16, 8, 0.55)),
-      cyl: mesh(latheMesh([[0, 1], [1, 1]], 10)), quad: mesh(quadMesh()), cube: mesh(cubeMesh()), disc: mesh(discMesh(20)),
+      cyl: mesh(latheMesh([[0, 1], [1, 1]], 10)), quad: mesh(quadMesh()), cube: mesh(cubeMesh()), taper: mesh(latheMesh([[0, 1], [0.3, 0.97], [1, 0.68]], 12)), calf: mesh(latheMesh([[0, 0.88], [0.22, 1], [0.55, 0.82], [1, 0.55]], 12)),
+      torso: mesh(latheMesh([[0, 0.8], [0.12, 0.83], [0.36, 0.76], [0.6, 0.9], [0.8, 1], [0.92, 0.9], [0.985, 0.6], [1.03, 0.22]], 18)), disc: mesh(discMesh(20)),
       bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 3.2], [-0.115, 3.2], [-0.1, 1.7], [0.42, 2.3], [0.7, 4.6], [0.93, 4.6], [0.99, 3.2], [1, 0.01]], 10)),
       mound: mesh(latheMesh([[1, 0.01], [0.92, 0.42], [0.6, 0.8], [0, 1]], 24)),
     };
@@ -197,9 +199,23 @@ const G3 = (() => {
       x.fillStyle = col; x.font = '900 44px "Arial Black", Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
       const w = x.measureText(str).width; x.translate(32, 34); if (w > 58) x.scale(58 / w, 1); x.fillText(str, 0, 0);
     });
-    const faceTex = (L) => tex('f|' + [L.eyes, L.brow, L.mouth, L.extra].join(), 128, 128, (x) => {
-      x.scale(128 / 56, 128 / 51); x.translate(28, 25.5); x.lineJoin = 'round'; x.lineCap = 'round';
-      Art.face(x, L, 0, 0);
+    // 사람 얼굴: 눈 · 눈썹 · 코 그늘 · 입 (머리 공의 앞면에 입힌다)
+    const faceTex = (L) => tex('rf|' + [L.eyes, L.brow, L.mouth, L.extra, L.hc].join(), 128, 128, (x) => {
+      x.scale(128 / 56, 128 / 51); x.translate(28, 27.3); x.lineJoin = 'round'; x.lineCap = 'round';
+      const br = ((L.brow || 0) % 3 - 1) * 1.1, m = (L.mouth || 0) % 3, ey = 1.7 + ((L.eyes || 0) % 3) * 0.2;
+      [-1, 1].forEach((s) => {
+        x.fillStyle = 'rgba(70,35,25,.16)'; x.beginPath(); x.ellipse(s * 10.5, 2.4, 7.2, 4.4, 0, 0, 7); x.fill();
+        x.fillStyle = '#f3efe9'; x.beginPath(); x.ellipse(s * 10.5, 3.2, 4.7, ey, 0, 0, 7); x.fill();
+        x.fillStyle = '#3b2415'; x.beginPath(); x.arc(s * 10.5, 3.2, ey, 0, 7); x.fill();
+        x.fillStyle = '#0b0705'; x.beginPath(); x.arc(s * 10.5, 3.2, 0.9, 0, 7); x.fill();
+        x.fillStyle = 'rgba(255,255,255,.8)'; x.beginPath(); x.arc(s * 10.5 - 0.7, 2.6, 0.45, 0, 7); x.fill();
+        x.strokeStyle = '#1a110d'; x.lineWidth = 1.15; x.beginPath(); x.moveTo(s * 5.5, 3.5); x.quadraticCurveTo(s * 10.5, 0.1, s * 15.7, 3.1); x.stroke();
+        x.strokeStyle = 'rgba(26,17,13,.85)'; x.lineWidth = 2.2; x.beginPath(); x.moveTo(s * 5, -2.4 + br); x.quadraticCurveTo(s * 10.5, -4.6, s * 16.6, -2.6 - br); x.stroke();
+        x.strokeStyle = 'rgba(70,35,25,.28)'; x.lineWidth = 1; x.beginPath(); x.moveTo(s * 2.2, 5); x.lineTo(s * 2.9, 9.4); x.stroke();
+      });
+      x.strokeStyle = 'rgba(70,35,25,.4)'; x.lineWidth = 1.1; x.beginPath(); x.moveTo(-3.6, 11); x.quadraticCurveTo(0, 13, 3.6, 11); x.stroke();
+      x.strokeStyle = '#8a3f3a'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(-6.2, 16.6); x.quadraticCurveTo(0, 16.6 + (m === 1 ? 2.4 : m === 2 ? -0.5 : 0.9), 6.2, 16.6); x.stroke();
+      x.strokeStyle = 'rgba(70,35,25,.22)'; x.lineWidth = 1; x.beginPath(); x.moveTo(-3.4, 19.8); x.quadraticCurveTo(0, 20.8, 3.4, 19.8); x.stroke();
     });
 
     /* 카메라 */
@@ -251,12 +267,13 @@ const G3 = (() => {
       // 머리: c 중심, HS 크기, th 고개 돌림(라디안, + 오른쪽), tilt 기울기
       const head = (c, HS, th, tilt, kind) => {
         const a = -(tilt || 0), ca = Math.cos(a), sa = Math.sin(a), rot = (v) => [v[0] * ca - v[1] * sa, v[0] * sa + v[1] * ca, v[2]];
-        const HX = mul(rot([Math.cos(th), 0, -Math.sin(th)]), HS), HY = mul(rot([0, 1, 0]), HS), HZ = mul(rot([Math.sin(th), 0, Math.cos(th)]), HS);
+        const HX = mul(rot([Math.cos(th), 0, -Math.sin(th)]), HS * 0.76), HY = mul(rot([0, 1, 0]), HS), HZ = mul(rot([Math.sin(th), 0, Math.cos(th)]), HS * 0.92);
         const hp = (x, y, z) => [c[0] + HX[0] * x + HY[0] * y + HZ[0] * z, c[1] + HX[1] * x + HY[1] * y + HZ[1] * z, c[2] + HX[2] * x + HY[2] * y + HZ[2] * z];
         const he = (x, y, z, rx, ry, rz, col, m, f) => ell(hp(x, y, z), mul(HX, rx), mul(HY, ry), mul(HZ, rz), col, m, f);
         const helmet = kind === 'helmet', bald = L.hair === 5, hair = bald ? mixc(HR, SK, 0.55) : HR;
         he(0, 0, 0, 28, 25.5, 26, SK, M.sphere, { mode: 1, tex: faceTex(L) });
-        he(-27.6, -4, 0, 4.4, 5.6, 3.4, SK, M.lo); he(27.6, -4, 0, 4.4, 5.6, 3.4, SK, M.lo);
+        he(-27.6, -4, 0, 3.2, 5.6, 3.4, SK, M.lo); he(27.6, -4, 0, 3.2, 5.6, 3.4, SK, M.lo);
+        he(0, -7.5, 24.6, 3.6, 5.6, 4.6, SK, M.lo); he(0, -19, 8, 15, 8.5, 15, SK, M.lo);      // 코 · 턱
         // 머리카락
         he(0, 5.5, -4.5, bald ? 28.3 : 29, 23.5, 25.6, hair);
         if (!bald) {
@@ -280,94 +297,92 @@ const G3 = (() => {
         const la = 0.6;
         decal(dp(0, 27.6 * Math.sin(la), (rw + 0.6) * Math.cos(la) - 0.6), mul(HX, 7.2 * mirS), add(mul(DY, 7.2 * Math.cos(la)), mul(DZ, -7.2 * Math.sin(la))), textTex(T.cap, T.c3));
       };
-      const mitt = (h, flip) => { ell(add(h, [0, 2, 1.5]), [7.4, 0, 0], [0, 9.6, 0], [0, 0, 6], '#a8632b', M.lo); ell(add(h, [flip ? -2 : 2, 5, 5.5]), [1, 0, 0], [0, 5, 0], [0, 0, 1], '#6e3d16', M.lo); };
-      const ballAt = (h) => sph(add(h, [0, 1, 4]), 3.7, '#ffffff');
+      const mitt = (h, flip) => { ell(add(h, [0, 1.2, 1]), [4.6, 0, 0], [0, 5.8, 0], [0, 0, 3.4], '#a8632b', M.lo); ell(add(h, [flip ? -1.2 : 1.2, 3, 3.2]), [0.6, 0, 0], [0, 3, 0], [0, 0, 0.6], '#6e3d16', M.lo); };
+      const ballAt = (h) => sph(add(h, [0, 0.6, 2.4]), 2.1, '#ffffff');
 
-      if (o.fig) {
-        const P = o.pose, HS = o.hs || 0.78, d2 = (q) => [q[0], -q[1]];
-        const H2 = d2(P.hip), C2 = d2(P.chest), yb = (P.yb || 0) * Math.PI / 180, cb = Math.cos(yb), sb = Math.sin(yb);
-        const yh = Math.max(-80, Math.min(80, P.yh || 0)) * Math.PI / 180;
-        let ux = H2[0] - C2[0], uy = H2[1] - C2[1]; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;      // 가슴 → 골반
-        const U3 = [ux, uy, 0], N3 = [-uy, ux, 0];                    // N3: 몸통 축에 수직인 화면 속 옆 방향
-        const S3 = [N3[0] * cb, N3[1] * cb, -sb], W3 = [N3[0] * sb, N3[1] * sb, cb];      // 어깨 축(자기 왼쪽) · 가슴이 향하는 쪽
-        const C3 = [C2[0], C2[1], 0], H3 = [H2[0], H2[1], 0];
-        const at = (b, s, u, f) => [b[0] + S3[0] * s + U3[0] * u + W3[0] * (f || 0), b[1] + S3[1] * s + U3[1] * u + W3[1] * (f || 0), b[2] + S3[2] * s + U3[2] * u + W3[2] * (f || 0)];
-        const hu = 25.5 * HS - 1.5, hd2 = P.hd ? [P.hd[0], -(P.hd[1] - (hu - 18.39))] : [C2[0] - ux * hu + Math.sin(yh) * 2, C2[1] - uy * hu], HD = [hd2[0], hd2[1], 1.5];
+      /* 사람 비율의 몸 (키 92칸, 머리 약 1/6.5). art.js 의 자세(골반 · 가슴 · 손 · 발 자리)를 긴 팔다리에 맞게 옮겨 쓴다 */
+      {
+        const fig = !!o.fig, P = fig ? o.pose : Object.assign({ hL: [-21, -22], hR: [21, -22], fL: [-9, 0], fR: [9, 0], dy: 0, lean: 0 }, o.pose || {});
+        const tubeM = (m, a, b, r, col) => { const d = sub(b, a), l = len(d); if (l < 0.01) return; const z = mul(d, 1 / l), h = Math.abs(z[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(h, z)), y = cross(z, x); parts.push([m, rgb(col), w(mul(x, r)), w(mul(y, r)), w(d), p(a)]); };
+        const ik3 = (a, b, l1, l2, hint) => {
+          let d = sub(b, a), L = len(d) || 0.001; const dir = mul(d, 1 / L); L = Math.max(Math.abs(l1 - l2) + 0.01, Math.min(L, (l1 + l2) * 0.995));
+          const x = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
+          let pp = sub(hint, mul(dir, dot(hint, dir))); if (len(pp) < 0.001) pp = [0, 0, 1]; pp = norm(pp);
+          return { j: add(a, add(mul(dir, x), mul(pp, h))), e: add(a, mul(dir, L)) };
+        };
+        const SHOE = '#1d1f27', dy = fig ? 0 : P.dy, lx = fig ? 0 : P.lean;
+        const hip0 = fig ? [P.hip[0], -P.hip[1]] : [lx * 0.5, 17 - dy], ch0 = fig ? [P.chest[0], -P.chest[1]] : [lx, 36 - dy];
+        let ux = ch0[0] - hip0[0], uy = ch0[1] - hip0[1]; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+        const UP = [ux, uy, 0], N3 = [uy, -ux, 0], yb = fig ? (P.yb || 0) * Math.PI / 180 : 0, cb = Math.cos(yb), sb = Math.sin(yb);
+        const S3 = [N3[0] * cb, N3[1] * cb, -sb], W3 = [N3[0] * sb, N3[1] * sb, cb];          // 어깨 축 · 가슴이 향하는 쪽
+        const yh = fig ? Math.max(-80, Math.min(80, P.yh || 0)) * Math.PI / 180 : 0;
+        const H = fig ? [hip0[0] * 1.15, hip0[1] * 1.53, 0] : [lx * 0.5, 46 - dy * 2.3, 0], C = add(H, mul(UP, 26));
+        const HD = add(C, add(mul(UP, 11.4), mul(W3, 0.8)));
+        const sides = fig ? [['L', 1], ['R', -1]] : [['L', -1], ['R', 1]];
         // 다리
-        [['L', 1], ['R', -1]].forEach(([k, s]) => {
-          const f = P['f' + k], zz = -s * sb * 6.5, an2 = [f[0], f[1] - 4.5], a2 = [H2[0] + N3[0] * s * 6.5 * cb + ux * 1.5, -(H2[1] + N3[1] * s * 6.5 * cb + uy * 1.5)];
-          const ls = 14.5 * (P['s' + k] || 1), acb = Math.abs(cb);
-          const kn2 = Art.ik(a2, an2, ls, ls, P['k' + k] || [acb < 0.94 ? (sb < 0 ? -1 : 1) : s, -0.2]);
-          const a = [a2[0], -a2[1], zz], kn = [kn2[0], -kn2[1], zz + W3[2] * 2.5], an = [an2[0], -an2[1], zz];
-          limb(a, kn, 4.9, PANTS); sph(kn, 4.9, PANTS); limb(kn, an, 4.8, PANTS); limb(mixv(kn, an, 0.45), an, 5, jersey);
-          const t = P['t' + k] || 0, fw = norm([W3[0], 0, W3[2] || 0.001]), ct = Math.cos(t), stt = Math.sin(t) * (fw[0] >= 0 ? 1 : -1);
+        sides.forEach(([k, s]) => {
+          const f = P['f' + k], hj = add(H, add(mul(S3, s * 5.2), mul(UP, -1.5)));
+          const an0 = fig ? [f[0] * 1.25, -f[1] * 1.53 + 3.6, S3[2] * s * 7.8] : [f[0] * 0.9, -f[1] * 2.4 + 3.6, 0.5];
+          const kh = fig ? (P['k' + k] || [Math.abs(cb) < 0.94 ? (sb < 0 ? -1 : 1) : s, -0.2]) : null;
+          const side = Math.abs(cb) < 0.94, hint = fig ? add(norm([kh[0] * (side ? 1 : 0.3), -kh[1], 0]), mul(W3, side ? 0.5 : 1.1)) : [s * 0.15, 0, 1], ls = 23.6 * (fig ? (P['s' + k] || 1) : 1);
+          const r = ik3(hj, an0, ls, ls, hint), kn = r.j, an = r.e;
+          tubeM(M.taper, hj, kn, 5.7, PANTS); sph(hj, 5.6, PANTS); sph(kn, 3.95, PANTS); tubeM(M.calf, kn, an, 4.05, PANTS);
+          tubeM(M.taper, mixv(kn, an, 0.52), an, 3.6, jersey);
+          const t = fig ? (P['t' + k] || 0) : 0, fw = fig ? norm([W3[0], 0, W3[2] || 0.001]) : norm([s * 0.22, 0, 1]), ct = Math.cos(t), stt = Math.sin(t) * (fw[0] >= 0 ? 1 : -1);
           const fx = [fw[0] * ct, -stt, fw[2] * ct], fy = [fw[0] * stt, ct, fw[2] * stt], fz = cross(fx, fy);
-          ell([f[0] + fw[0] * 3, 3.4 - f[1], zz + fw[2] * 3], mul(fx, 8.2), mul(fy, 4.2), mul(fz, 5.2), trim);
+          ell(add(an, add(mul(fx, 2.7), mul(fy, -1.6))), mul(fx, 5.7), mul(fy, 2.15), mul(fz, 2.6), SHOE);
         });
         // 몸통 · 바지 · 벨트
-        const tl = Math.hypot(H2[0] - C2[0], H2[1] - C2[1]);
-        ell(at(mixv(C3, H3, 0.5), 0, 2.2), mul(S3, 14.2), mul(U3, -(tl / 2 + 5.2)), mul(W3, 8.8), jersey, M.rbox);
-        ell(at(H3, 0, 3.6), mul(S3, 12.6), mul(U3, -4.6), mul(W3, 8.6), PANTS, M.rbox);
-        ell(at(H3, 0, 0.2), mul(S3, 13.4), mul(U3, -1.7), mul(W3, 9.3), trim, M.rbox);
+        parts.push([M.torso, rgb(jersey), w(mul(W3, 6.7)), w(mul(S3, 12.1)), w(mul(UP, 27.6)), p(add(H, mul(UP, -0.6)))]);
+        ell(add(H, mul(UP, -3.8)), mul(S3, 9.6), mul(UP, 6.4), mul(W3, 5.5), PANTS);
+        ell(add(H, mul(UP, -0.5)), mul(S3, 10), mul(UP, 1.2), mul(W3, 5.75), SHOE);
+        tubeM(M.cyl, add(C, mul(UP, 0.5)), add(HD, mul(UP, -2)), 2.9, SK);
         if (o.num != null) {
-          const tx = textTex(String(o.num), T.c3);
-          decal(at(C3, 6.3, 16, 9.4), mul(S3, 5.2 * mirS), mul(U3, -5.2), tx);
-          decal(at(C3, 0, 13.5, -9.5), mul(S3, -7.4 * mirS), mul(U3, -7.4), tx);
+          const tx = textTex(String(o.num), T.c3), sg = fig ? 1 : -1;
+          decal(add(C, add(mul(S3, 4.6 * sg), add(mul(UP, -7.5), mul(W3, 6.6)))), mul(S3, 3.4 * mirS * (fig ? 1 : 1)), mul(UP, 3.4), tx);
+          decal(add(C, add(mul(UP, -10), mul(W3, -6.75))), mul(S3, -5.6 * mirS), mul(UP, 5.6), tx);
         }
         // 팔
-        const hz = {};
-        [['L', 1], ['R', -1]].forEach(([k, s]) => {
-          const d = -s * sb, lay = P['a' + k] || (d > 0.25 ? 'f' : d < -0.25 ? 'b' : 'm'), h = d2(P['h' + k]);
-          const near = 1 - sstep(20 * HS, 20 * HS + 12, Math.hypot(h[0] - hd2[0], h[1] - hd2[1])), big = 27 * HS + 4;
-          hz[k] = lay === 'f' ? 13 + (big - 13) * near : lay === 'b' ? -(13 + (big - 13) * near) : 10.5;
+        const HS0 = o.hs || 0.78, hu = 25.5 * HS0 - 1.5, hd0 = fig ? (P.hd ? [P.hd[0], -P.hd[1] + (hu - 18.39)] : [ch0[0] + ux * hu, ch0[1] + uy * hu]) : [lx, 68 - dy];
+        const hz = {}, hand = {}, hand0 = {};
+        sides.forEach(([k, s]) => {
+          const h = [P['h' + k][0], -P['h' + k][1]]; hand0[k] = h;
+          if (!fig) { hz[k] = 5; return; }
+          const d = -s * sb, lay = P['a' + k] || (d > 0.25 ? 'f' : d < -0.25 ? 'b' : 'm');
+          const near = 1 - sstep(20 * HS0, 20 * HS0 + 12, Math.hypot(h[0] - hd0[0], h[1] - hd0[1]));
+          hz[k] = lay === 'f' ? 7.5 + 3.5 * near : lay === 'b' ? -(7.5 + 3.5 * near) : 6.5;
         });
-        if (o.bat || P.hfL) hz.L = hz.R - 2;      // 방망이를 쥔 두 손은 늘 함께 있다
-        [['L', 1], ['R', -1]].forEach(([k, s]) => {
-          const a2 = [C2[0] + N3[0] * s * 13 * cb + ux * 4.5, -(C2[1] + N3[1] * s * 13 * cb + uy * 4.5)], h2 = P['h' + k], la = 15 * (P['r' + k] || 1);
-          let el = Art.ik(a2, h2, la, la, P['e' + k] || [-sb * 0.6 + s * cb * 0.6, 1]);
-          const j = P['j' + k], wt = P['w' + k] == null ? 1 : P['w' + k];
-          if (j && wt > 0) el = [el[0] + (j[0] - el[0]) * wt, el[1] + (j[1] - el[1]) * wt];
-          const zs = -s * sb * 13, a = [a2[0], -a2[1], zs], h = [h2[0], -h2[1], hz[k]], e = [el[0], -el[1], (zs + hz[k]) / 2];
-          limb(a, e, 3.3, SK); sph(e, 3.3, SK); limb(e, h, 3.2, SK);
-          sph(a, 4.9, jersey); limb(a, mixv(a, e, 0.56), 4.7, jersey); limb(mixv(a, e, 0.4), mixv(a, e, 0.58), 4.95, trim);
-          sph(h, 4.7, o.mitts || SK);
-          if (o.glove === k) mitt(h, sb <= 0);
-          if (o.ball === k) ballAt(h);
+        if (fig && (o.bat || P.hfL)) hz.L = hz.R - 1.2;      // 방망이를 쥔 두 손은 늘 함께 있다
+        sides.forEach(([k, s]) => {
+          const sj = add(C, add(mul(S3, s * 11.1), mul(UP, -1.9))), h = hand0[k];
+          const cs = fig ? [ch0[0] + N3[0] * s * 13 * cb - ux * 4.5, ch0[1] + N3[1] * s * 13 * cb - uy * 4.5] : [s * 14.5 + lx, 36 - dy], g = fig ? 1 : 1.6;
+          let ox = (h[0] - cs[0]) * g, oy = (h[1] - cs[1]) * g; if (oy > 8) oy = 8 + (oy - 8) * 0.72;
+          const eh = fig ? (P['e' + k] || [-sb * 0.6 + s * cb * 0.6, 1]) : null, hint = fig ? add([eh[0], -eh[1], 0], mul(W3, -0.35)) : [s * 0.5, -1, -0.5];
+          const la = 15.4 * (fig ? (P['r' + k] || 1) : 1), r = ik3(sj, [sj[0] + ox, sj[1] + oy, hz[k]], la, 14.4, hint), e = r.j, hh = r.e;
+          hand[k] = hh;
+          tubeM(M.taper, sj, e, 3.25, SK); sph(e, 2.35, SK); tubeM(M.calf, e, hh, 2.75, SK);
+          sph(sj, 4.15, jersey); tubeM(M.taper, sj, mixv(sj, e, 0.58), 3.95, jersey); tubeM(M.cyl, mixv(sj, e, 0.5), mixv(sj, e, 0.6), 3.3, trim);
+          sph(hh, 2.1, o.mitts ? mixc(o.mitts, '#7a7f8c', 0.25) : SK);
+          if (o.glove === k) mitt(hh, fig ? sb <= 0 : k === 'L');
+          if (o.ball === k) ballAt(hh);
         });
         if (o.bat) {
-          const b = o.bat, z0 = Math.max(hz.L, hz.R), L0 = Math.hypot(b.v[0], b.v[1]);
-          let dir;
-          if (b.d3) dir = mul(b.d3, Art.BAT_LEN); else dir = [b.v[0], -b.v[1], 0];
+          const b = o.bat, at0 = fig ? [b.at[0], -b.at[1]] : [b.x, -(b.y + dy)];
+          const k = Math.hypot(at0[0] - hand0.L[0], at0[1] - hand0.L[1]) < Math.hypot(at0[0] - hand0.R[0], at0[1] - hand0.R[1]) ? 'L' : 'R';
+          const at = [hand[k][0] + (at0[0] - hand0[k][0]) * 0.6, hand[k][1] + (at0[1] - hand0[k][1]) * 0.6, Math.max(hand.L[2], hand.R[2]) + (fig ? 0 : 1.5)];
+          let dir, bl;
+          if (fig) { dir = b.d3 ? b.d3 : [b.v[0], -b.v[1], 0]; bl = b.d3 ? Art.BAT_LEN : Math.max(12, Math.hypot(b.v[0], b.v[1])); } else { dir = [Math.cos(b.ang), -Math.sin(b.ang), 0]; bl = (b.len || 62) * 0.8; }
           const z = norm(dir), hh = Math.abs(z[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(hh, z)), y = cross(z, x);
-          parts.push([M.bat, rgb(b.col || '#e9c27d'), w(x), w(y), w(mul(z, Math.max(12, b.d3 ? Art.BAT_LEN : L0))), p([b.at[0], -b.at[1], z0])]);
+          parts.push([M.bat, rgb(b.col || '#e9c27d'), w(mul(x, 0.6)), w(mul(y, 0.6)), w(mul(z, bl * 0.94)), p(at)]);
         }
-        head(HD, HS, yh, P.tilt, o.head || 'cap');
-      } else {
-        // 앞모습 (수비수 · 주자)
-        const P = Object.assign({ hL: [-21, -22], hR: [21, -22], fL: [-9, 0], fR: [9, 0], dy: 0, lean: 0 }, o.pose || {}), dy = P.dy, lx = P.lean;
-        [[P.fL, -1], [P.fR, 1]].forEach(([f, s]) => {
-          limb([s * 6 + lx * 0.5, 17 - dy, 0], [f[0], 4.5 - f[1], 1], 5, PANTS);
-          ell([f[0] + s * 1.5, 3.4 - f[1], 3], [7, 0, 0], [0, 4.2, 0], [0, 0, 8.4], trim);
-        });
-        ell([lx * 0.75, 30 - dy, 0], [15, 0, 0], [0, 15.5, 0], [0, 0, 9.6], jersey, M.rbox);
-        ell([lx * 0.5, 14.5 - dy, 0], [12.6, 0, 0], [0, 4.4, 0], [0, 0, 9.3], PANTS, M.rbox);
-        ell([lx * 0.5, 17.4 - dy, 0], [13.6, 0, 0], [0, 1.7, 0], [0, 0, 10], trim, M.rbox);
-        if (o.num != null) decal([lx * 0.7 + 7, 26 - dy, 10.2], [5 * mirS, 0, 0], [0, 5, 0], textTex(String(o.num), T.c3));
-        [[P.hL, -1, 'L'], [P.hR, 1, 'R']].forEach(([h2, s, k]) => {
-          const a = [s * 14.5 + lx, 36 - dy, 0], h = [h2[0], -h2[1], 7];
-          limb(a, h, 3.7, SK); sph(a, 4.8, jersey); limb(a, mixv(a, h, 0.52), 4.6, jersey); sph(h, 4.7, SK);
-          if (o.glove === k) mitt(h, k === 'L');
-          if (o.ball === k) ballAt(h);
-        });
-        if (o.bat) { const b = o.bat, l = b.len || 62, dir = [Math.cos(b.ang), -Math.sin(b.ang), 0], y = [-dir[1], dir[0], 0]; parts.push([M.bat, rgb('#e9c27d'), w(y), w([0, 0, 1]), w(mul(dir, l)), p([b.x, -(b.y + dy), 12])]); }
-        head([lx, 68 - dy, 0], 1, 0, 0, o.head || 'cap');
+        head(HD, 0.29, yh, fig ? P.tilt : 0, o.head || 'cap');
       }
 
       // 그리기: 테두리(부풀린 뒷면) → 몸 → 글자
       const det = dot(cross(F.X, F.Y), F.Z), unit = Math.cbrt(Math.abs(det)), dith = o.alpha == null ? 1 : o.alpha;
       set1('dither', U.uDither, dith);
       if (o.outline !== 0) {
-        const ow = (o.outline || 1.1) * unit;
+        const ow = 0.38 * unit;
         gl.enable(gl.CULL_FACE); gl.cullFace(det < 0 ? gl.BACK : gl.FRONT);
         const f = { unlit: true, out: ow };
         for (let i = 0; i < parts.length; i++) { const q = parts[i]; draw(q[0], OUT, q[1 + 1], q[3], q[4], q[5], f); }
@@ -512,7 +527,7 @@ const G3 = (() => {
     (s.balls || []).forEach((b) => sh.push({ x: b.pos[0], y: b.pos[1], z: 0, rx: Math.max(2 / b.k0, 0.2), ry: Math.max(2 / b.k0, 0.2) * 0.6, a: 0.28 }));
     R.shadows(sh);
     s.chars.forEach((e) => {
-      const u = e.sc / e.k * (e.fig && e.pose.zoom ? e.pose.zoom : 1);
+      const u = e.sc / e.k * (e.fig ? (e.pose.zoom || 1) : 1.08);
       R.figure({ X: mul(c.right, e.mir ? -u : u), Y: mul(c.up, u), Z: mul(c.back, u), O: [e.x, e.y, e.z || 0] }, e);
     });
     (s.balls || []).forEach((b) => R.ball(b.pos, b.r / b.k));
