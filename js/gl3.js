@@ -132,7 +132,23 @@ const G3 = (() => {
   /* ---------- 사람 모델 ----------
      tools/model 에서 MakeHuman(MPFB) 으로 만든 가상 인물. 파일이 다 오기 전이나 못 읽었을 때는 도형으로 만든 몸을 그린다 */
   const MK = 52.5, MODEL_IDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'], MODEL_IMG = ['skin_a.jpg', 'skin_b.jpg', 'eye.png', 'brow.png', 'suit.jpg', 'shoe.jpg'];
-  const models = [], modelImg = {}, readyCbs = [];
+  const models = [], modelImg = {}, readyCbs = [], clips = {};
+  // 실제 사람의 동작 (CMU 동작 캡처를 tools/model/anim.py 로 바꾼 것). 뼈마다 회전(사원수)과 엉덩이 자리가 프레임마다 들어 있다
+  const PARENT = { spine_01: 'pelvis', spine_02: 'spine_01', spine_03: 'spine_02', neck_01: 'spine_03', head: 'neck_01', clavicle_l: 'spine_03', upperarm_l: 'clavicle_l', lowerarm_l: 'upperarm_l', hand_l: 'lowerarm_l',
+    clavicle_r: 'spine_03', upperarm_r: 'clavicle_r', lowerarm_r: 'upperarm_r', hand_r: 'lowerarm_r', thigh_l: 'pelvis', calf_l: 'thigh_l', foot_l: 'calf_l', ball_l: 'foot_l', thigh_r: 'pelvis', calf_r: 'thigh_r', foot_r: 'calf_r', ball_r: 'foot_r' };
+  const LIMB = { upperarm_l: 'lowerarm_l', lowerarm_l: 'hand_l', upperarm_r: 'lowerarm_r', lowerarm_r: 'hand_r', thigh_l: 'calf_l', calf_l: 'foot_l', thigh_r: 'calf_r', calf_r: 'foot_r' };
+  function loadClips() {
+    return fetch('models/anim.json').then((r) => { if (!r.ok) throw new Error('anim'); return r.json(); }).then((d) => {
+      Object.keys(d.clips).forEach((k) => { const c = d.clips[k]; clips[k] = { fps: c.fps, n: c.n, key: c.key, q: new Float32Array(c.q), p: new Float32Array(c.p), rest: c.rest, bones: d.bones }; });
+    }).catch(() => {});
+  }
+  // 동작의 한 순간: 게임의 진행 정도를 실제 동작의 시간으로 옮긴다 (공을 놓는 때 · 맞히는 때를 서로 맞춘다)
+  function clipTime(c, kind, u, tm) {
+    const key = c.key / c.fps;
+    if (kind === 'pitch') { const R = Art.RELEASE; return u <= R ? key - (R - u) / R * 2.1 : key + (u - R) / (1 - R) * 0.95; }
+    if (u <= 0) return key - 0.3 - (0.55 + 0.55 * Math.sin((tm || 0) * 0.9));      // 기다릴 때: 실제 준비 자세의 작은 움직임을 천천히 오간다
+    return u <= 0.6 ? key - (0.6 - u) / 0.6 * 0.3 : key + (u - 0.6) / 0.4 * 0.6;
+  }
   let modelsOK = false, modelWait = null;
   function parseModel(buf) {
     const dv = new DataView(buf), hl = dv.getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))), b0 = 4 + hl, n = h.n;
@@ -157,7 +173,7 @@ const G3 = (() => {
     if (modelWait) return modelWait;
     const img = (nm) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'models/' + nm; });
     const bin = (id) => fetch('models/' + id + '.bin').then((r) => { if (!r.ok) throw new Error('model'); return r.arrayBuffer(); }).then(parseModel);
-    modelWait = Promise.all([Promise.all(MODEL_IDS.map(bin)), Promise.all(MODEL_IMG.map(img))]).then(([ms, ims]) => {
+    modelWait = Promise.all([Promise.all(MODEL_IDS.map(bin)), Promise.all(MODEL_IMG.map(img)), loadClips()]).then(([ms, ims]) => {
       ms.forEach((m) => models.push(m)); MODEL_IMG.forEach((k, i) => { modelImg[k.split('.')[0]] = ims[i]; });
       modelsOK = true; readyCbs.splice(0).forEach((f) => { try { f(); } catch (e) { /* 무시 */ } });
     }).catch(() => { modelsOK = false; });
@@ -429,18 +445,56 @@ const G3 = (() => {
         const ap = (R, v) => [R[0][0] * v[0] + R[1][0] * v[1] + R[2][0] * v[2], R[0][1] * v[0] + R[1][1] * v[1] + R[2][1] * v[2], R[0][2] * v[0] + R[1][2] * v[1] + R[2][2] * v[2]];
         const bi = mdl.bi, Jr = mdl.J, Jn = (nm) => Jr[bi[nm]];
         const setB = (nm, R, pos) => { const i0 = bi[nm] * 12, t = sub(pos, ap(R, Jn(nm))); for (let r = 0; r < 3; r++) { BM[i0 + r * 4] = R[0][r]; BM[i0 + r * 4 + 1] = R[1][r]; BM[i0 + r * 4 + 2] = R[2][r]; BM[i0 + r * 4 + 3] = t[r]; } };
-        const dy = fig ? 0 : P.dy, lx = fig ? 0 : P.lean;
+        const clip = fig && P.clip ? clips[P.clip[0]] : null;
+        const hand = {}, hand0 = {};
+        let S3, UP, W3, Bf, Hc, hipRest = mixv(Jn('thigh_l'), Jn('thigh_r'), 0.5), hpos, Rh, yh = 0, sb = 0, dy = 0;
+        if (clip) {
+          // 실제 사람 동작: 프레임 사이를 이어 뼈마다 회전을 얻고, 엉덩이에서부터 차례로 자리를 정한다
+          if (!mdl.S) mdl.S = {};
+          let Sm = mdl.S[P.clip[0]];
+          if (!Sm) {
+            Sm = mdl.S[P.clip[0]] = {};
+            clip.bones.forEach((nm, bidx) => {
+              const src = LIMB[nm] ? nm : (nm === 'hand_l' ? 'lowerarm_l' : nm === 'hand_r' ? 'lowerarm_r' : null);
+              if (!src) { Sm[nm] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; return; }
+              const sw = swing(norm(sub(Jn(LIMB[src]), Jn(src))), norm(clip.rest[clip.bones.indexOf(src)]));
+              Sm[nm] = [sw([1, 0, 0]), sw([0, 1, 0]), sw([0, 0, 1])];
+            });
+          }
+          const tf = Math.max(0, Math.min(clip.n - 1.001, clipTime(clip, P.clip[0], P.clip[1], P.clip[2]) * clip.fps)), f0 = Math.floor(tf), fr = tf - f0, nb = clip.bones.length, q = clip.q;
+          const Rb = {}, Pb = {};
+          const qrot = (x, y, z, w0, v) => { const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w0 * tx + (y * tz - z * ty), v[1] + w0 * ty + (z * tx - x * tz), v[2] + w0 * tz + (x * ty - y * tx)]; };
+          clip.bones.forEach((nm, bidx) => {
+            const a0 = (f0 * nb + bidx) * 4, a1 = ((f0 + 1) * nb + bidx) * 4;
+            let x1 = q[a1], y1 = q[a1 + 1], z1 = q[a1 + 2], w1 = q[a1 + 3];
+            if (q[a0] * x1 + q[a0 + 1] * y1 + q[a0 + 2] * z1 + q[a0 + 3] * w1 < 0) { x1 = -x1; y1 = -y1; z1 = -z1; w1 = -w1; }
+            let x = q[a0] + (x1 - q[a0]) * fr, y = q[a0 + 1] + (y1 - q[a0 + 1]) * fr, z = q[a0 + 2] + (z1 - q[a0 + 2]) * fr, w0 = q[a0 + 3] + (w1 - q[a0 + 3]) * fr;
+            const ln = Math.hypot(x, y, z, w0) || 1; x /= ln; y /= ln; z /= ln; w0 /= ln;
+            const Sb = Sm[nm]; Rb[nm] = [qrot(x, y, z, w0, Sb[0]), qrot(x, y, z, w0, Sb[1]), qrot(x, y, z, w0, Sb[2])];
+          });
+          const pa = f0 * 3, pb = (f0 + 1) * 3, hh = hipRest[1];
+          Hc = [(clip.p[pa] + (clip.p[pb] - clip.p[pa]) * fr) * hh, (clip.p[pa + 1] + (clip.p[pb + 1] - clip.p[pa + 1]) * fr) * hh, (clip.p[pa + 2] + (clip.p[pb + 2] - clip.p[pa + 2]) * fr) * hh];
+          Pb.pelvis = add(Hc, ap(Rb.pelvis, sub(Jn('pelvis'), hipRest)));
+          clip.bones.forEach((nm) => { if (nm !== 'pelvis') Pb[nm] = add(Pb[PARENT[nm]], ap(Rb[PARENT[nm]], sub(Jn(nm), Jn(PARENT[nm])))); });
+          clip.bones.forEach((nm) => setB(nm, Rb[nm], Pb[nm]));
+          const Rc = Rb.spine_03; S3 = Rc[0]; UP = Rc[1]; W3 = Rc[2]; Bf = Rc; hpos = Pb.head; Rh = Rb.head; sb = -S3[2];
+          [['L', '_l'], ['R', '_r']].forEach(([k, sf]) => { hand[k] = add(Pb['hand' + sf], mul(norm(sub(Pb['hand' + sf], Pb['lowerarm' + sf])), 3.4)); hand0[k] = [P['h' + k][0], -P['h' + k][1]]; });
+          yh = Math.atan2(Rh[2][0], Rh[2][2]);
+          // 등번호가 붙는 틀: 가슴 뼈의 자리와 방향
+          Hc = sub(Pb.spine_03, ap(Rc, sub(Jn('spine_03'), hipRest)));
+        } else {
+        dy = fig ? 0 : P.dy; const lx = fig ? 0 : P.lean;
         const hip0 = fig ? [P.hip[0], -P.hip[1]] : [lx * 0.5, 17 - dy], ch0 = fig ? [P.chest[0], -P.chest[1]] : [lx, 36 - dy];
         let ux = ch0[0] - hip0[0], uy = ch0[1] - hip0[1]; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
-        const UP = [ux, uy, 0], N3 = [uy, -ux, 0], yb = fig ? (P.yb || 0) * Math.PI / 180 : 0, cb = Math.cos(yb), sb = Math.sin(yb);
-        const S3 = [N3[0] * cb, N3[1] * cb, -sb], W3 = [N3[0] * sb, N3[1] * sb, cb], Bf = [S3, UP, W3];
-        const yh = fig ? Math.max(-80, Math.min(80, P.yh || 0)) * Math.PI / 180 : 0;
-        const hipRest = mixv(Jn('thigh_l'), Jn('thigh_r'), 0.5), hipH = hipRest[1];
-        const Hc = fig ? [hip0[0] * 1.15, hip0[1] / 30 * hipH * 0.955, 0] : [lx * 0.5, hipH * 0.955 - dy * 2.3, 0];
+        UP = [ux, uy, 0]; const N3 = [uy, -ux, 0], yb = fig ? (P.yb || 0) * Math.PI / 180 : 0, cb = Math.cos(yb); sb = Math.sin(yb);
+        S3 = [N3[0] * cb, N3[1] * cb, -sb]; W3 = [N3[0] * sb, N3[1] * sb, cb]; Bf = [S3, UP, W3];
+        yh = fig ? Math.max(-80, Math.min(80, P.yh || 0)) * Math.PI / 180 : 0;
+        const hipH = hipRest[1];
+        Hc = fig ? [hip0[0] * 1.15, hip0[1] / 30 * hipH * 0.955, 0] : [lx * 0.5, hipH * 0.955 - dy * 2.3, 0];
         const fk = (nm) => add(Hc, ap(Bf, sub(Jn(nm), hipRest)));
         ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'clavicle_l', 'clavicle_r'].forEach((nm) => setB(nm, Bf, fk(nm)));
         const ta = -(fig ? (P.tilt || 0) : 0), tca = Math.cos(ta), tsa = Math.sin(ta), trot = (v) => [v[0] * tca - v[1] * tsa, v[0] * tsa + v[1] * tca, v[2]];
-        const Rh = [trot([Math.cos(yh), 0, -Math.sin(yh)]), trot([0, 1, 0]), trot([Math.sin(yh), 0, Math.cos(yh)])], hpos = fk('head');
+        Rh = [trot([Math.cos(yh), 0, -Math.sin(yh)]), trot([0, 1, 0]), trot([Math.sin(yh), 0, Math.cos(yh)])]; hpos = fk('head');
         setB('head', Rh, hpos);
         const sides = fig ? [['L', 1], ['R', -1]] : [['L', -1], ['R', 1]];
         sides.forEach(([k, s]) => {
@@ -456,7 +510,7 @@ const G3 = (() => {
           setB('foot' + sf, Rf, r.e); setB('ball' + sf, Rf, add(r.e, ap(Rf, sub(Jn('ball' + sf), Jn('foot' + sf)))));
         });
         const HS0 = o.hs || 0.78, hu = 25.5 * HS0 - 1.5, hd0 = fig ? (P.hd ? [P.hd[0], -P.hd[1] + (hu - 18.39)] : [ch0[0] + ux * hu, ch0[1] + uy * hu]) : [lx, 68 - dy];
-        const hz = {}, hand = {}, hand0 = {};
+        const hz = {};
         sides.forEach(([k, s]) => {
           const h = [P['h' + k][0], -P['h' + k][1]]; hand0[k] = h;
           if (!fig) { hz[k] = 6; return; }
@@ -475,20 +529,22 @@ const G3 = (() => {
           const Rl = comp(swing(norm(ap(Ru, rL)), norm(sub(r.e, r.j))), Ru); setB('lowerarm' + sf, Rl, r.j); setB('hand' + sf, Rl, r.e);
           hand[k] = add(r.e, mul(norm(sub(r.e, r.j)), 3.4));
         });
+        }
         const SKc = rgb(SK), tint = [0, 1, 2].map((q) => Math.min(1.3, 1 + (SKc[q] / [0.9, 0.72, 0.62][q] - 1) * 0.6));
         drawModel(mdl, F, { skin: tint, brow: mixc(HR, '#000000', 0.35), shirt: rgb(jersey), pants: rgb(PANTS), shoe: [0.2, 0.2, 0.25] }, o.alpha == null ? 1 : o.alpha);
-        sides.forEach(([k]) => { if (o.glove === k) mitt(hand[k], fig ? sb <= 0 : k === 'L'); if (o.ball === k) ballAt(hand[k]); });
+        ['L', 'R'].forEach((k) => { if (o.glove === k) mitt(hand[k], fig ? sb <= 0 : k === 'L'); if (o.ball === k) ballAt(hand[k]); });
         if (o.bat) {
           const b = o.bat, at0 = fig ? [b.at[0], -b.at[1]] : [b.x, -(b.y + dy)];
           const k = Math.hypot(at0[0] - hand0.L[0], at0[1] - hand0.L[1]) < Math.hypot(at0[0] - hand0.R[0], at0[1] - hand0.R[1]) ? 'L' : 'R';
-          const at = [hand[k][0] + (at0[0] - hand0[k][0]) * 0.6, hand[k][1] + (at0[1] - hand0[k][1]) * 0.6, Math.max(hand.L[2], hand.R[2]) + (fig ? 0 : 1.5)];
+          let at = [hand[k][0] + (at0[0] - hand0[k][0]) * 0.6, hand[k][1] + (at0[1] - hand0[k][1]) * 0.6, Math.max(hand.L[2], hand.R[2]) + (fig ? 0 : 1.5)];
           let dir, bl;
-          if (fig) { dir = b.d3 ? b.d3 : [b.v[0], -b.v[1], 0]; bl = b.d3 ? Art.BAT_LEN : Math.max(12, Math.hypot(b.v[0], b.v[1])); } else { dir = [Math.cos(b.ang), -Math.sin(b.ang), 0]; bl = (b.len || 62) * 0.8; }
+          if (clip) { dir = norm(b.d3); at = sub(mixv(hand.L, hand.R, 0.5), mul(dir, 5)); bl = Art.BAT_LEN; }      // 실제 동작: 방망이는 두 손 사이에 놓는다 (동작 자료에 방망이는 없다)
+          else if (fig) { dir = b.d3 ? b.d3 : [b.v[0], -b.v[1], 0]; bl = b.d3 ? Art.BAT_LEN : Math.max(12, Math.hypot(b.v[0], b.v[1])); } else { dir = [Math.cos(b.ang), -Math.sin(b.ang), 0]; bl = (b.len || 62) * 0.8; }
           const z = norm(dir), hh = Math.abs(z[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(hh, z)), y = cross(z, x);
           parts.push([M.bat, rgb(b.col || '#e9c27d'), w(mul(x, 0.6)), w(mul(y, 0.6)), w(mul(z, bl * 0.94)), p(at)]);
         }
         if (o.num != null) {
-          const tx = textTex(String(o.num), T.c3), sg = fig ? 1 : -1, cz = mdl.chest, tp = (v) => add(Hc, ap(Bf, sub(v, hipRest)));
+          const tx = textTex(String(o.num), T.c3), sg = fig ? 1 : -1, cz = mdl.chest, tp = (v) => add(Hc, ap(Bf, sub(v, hipRest)));      // (동작을 쓸 때 Hc · Bf 는 가슴 뼈 기준)
           decal(tp([4.4 * sg, cz[0] - 7.5, cz[1] + 0.35]), mul(S3, 3.2 * mirS), mul(UP, 3.2), tx);
           decal(tp([0, cz[0] - 10, cz[2] - 0.35]), mul(S3, -5.4 * mirS), mul(UP, 5.4), tx);
         }
