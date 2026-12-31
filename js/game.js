@@ -639,6 +639,7 @@ const Game = (() => {
         P.end = T1 + 1.65;
       } else if (res.fielder === '1루수') {
         P.fm.push({ pos: '1루수', from: L, to: B1, t0: T1, t1: T1 + 0.6 }); P.end = T1 + 0.75;
+        seg(T1, T1 + 0.6, [L[0], L[1], 1], [B1[0], B1[1], 4]); P.segs[P.segs.length - 1].carry = true;      // 잡은 공을 들고 1루로 간다
       } else {
         fmove('1루수', B1, 0.1, T1);
         const tt = T1 + (late ? 0.5 : 0.25);
@@ -672,6 +673,7 @@ const Game = (() => {
     P.acts = [];
     P.segs.forEach((sg, i) => {
       const dir = [sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]];
+      if (sg.carry) return;
       if (i > 0 && sg.a[2] >= 4) { const pos = who(sg.a, sg.t0); if (pos) P.acts.push({ pos, kind: 'throw', t: sg.t0, dir }); }
       if (sg.b[2] >= 1 && sg.b[2] < 10 && res.type !== 'HR') { const pos = who(sg.b, sg.t1); if (pos) P.acts.push({ pos, kind: 'catch', t: sg.t1, dir: [-dir[0], -dir[1]] }); }
     });
@@ -695,7 +697,7 @@ const Game = (() => {
     const P = S.play, te = (now - P.t0) / 1000;
     let cur = P.segs[0];
     for (const s of P.segs) if (te >= s.t0) cur = s;
-    const u = clamp((te - cur.t0) / (cur.t1 - cur.t0), 0, 1), a = cur.a, b = cur.b;
+    const u0 = clamp((te - cur.t0) / (cur.t1 - cur.t0), 0, 1), u = cur.carry ? smooth(u0) : u0, a = cur.a, b = cur.b;      // 들고 가는 공은 수비수와 같은 빠르기로
     let z = lerp(a[2], b[2], u) + cur.arc * 4 * u * (1 - u);
     if (cur.bounce) z += Math.abs(Math.sin(u * Math.PI * 4)) * 2.2 * (1 - u);
     const uu = cur.arc > 20 ? 1 - Math.pow(1 - u, 1.25) : u;
