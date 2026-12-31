@@ -29,16 +29,16 @@ const Game = (() => {
     const rest = Object.keys(Store.state.owned).filter((id) => !used.includes(id)).map(cardById).filter(Boolean).sort((a, b) => GRADES[b.g].rank - GRADES[a.g].rank);
     return { bench: rest.filter((c) => c.kind === 'bat').map((c) => c.id), pen: rest.filter((c) => c.kind === 'pit').map((c) => c.id) };
   }
-  // 명단: 타자 9명(batters) · 투수(pitcher) · 후보 타자 id 들(bench) · 후보 투수 id 들(pen). 후보는 경기 중에 바꿔 넣을 수 있다
+  // 명단: 타자 9명(batters) · 투수(pitcher) · 후보 타자 id 들(bench) · 불펜 투수 id 들(pen) · 그 가운데 마무리 투수의 id(closer, 없으면 null). 후보는 경기 중에 바꿔 넣을 수 있다
   function userRoster() {
     const st = Store.state, batters = st.lineup.map((id) => Store.live(id)), pitcher = Store.live(st.starter);
     assignPositions(batters); pitcher.pos = '투수';
-    return Object.assign({ batters, pitcher }, userBench([...st.lineup, st.starter]));
+    return Object.assign({ batters, pitcher, closer: Store.closer() }, userBench([...st.lineup, st.starter]));
   }
   function cpuTeamRoster(teamId) {
     const r = cpuRoster(teamId);
     assignPositions(r.batters); r.pitcher.pos = '투수';
-    return { batters: r.batters, pitcher: r.pitcher, bench: r.bench.map((x) => x.id), pen: r.pen.map((x) => x.id) };
+    return { batters: r.batters, pitcher: r.pitcher, bench: r.bench.map((x) => x.id), pen: r.pen.map((x) => x.id), closer: r.closer };
   }
   // 후보 선수 id → 선수 (내 카드는 지금 능력치로, 상대 팀 선수는 그 팀 명단에서)
   function benchPlayer(t, id) {
@@ -83,7 +83,7 @@ const Game = (() => {
       inn.pos = '투수'; R.pen.splice(R.pen.indexOf(id), 1); R.pitcher = inn;
       if (g.box) Stats.pitChange(g.box, t, out.id, g.half !== t ? g.bases.filter((v) => v != null) : []);
       g.pc[t] = 0;
-      return { kind: 'pit', t, out, in: inn, pc };
+      return { kind: 'pit', t, out, in: inn, pc, closer: id === R.closer };   // closer: 올라온 투수가 마무리 투수다
     }
     // 타석이 막 끝난 참이면(pend) 다음 타자가 "지금 타자"다
     const out = R.batters[slot], cur = g.pend ? (g.outs >= 3 ? -1 : (g.idx[t] + 1) % 9) : g.idx[t];
@@ -99,14 +99,23 @@ const Game = (() => {
     if (cfg.practice || g.over) return done;
     const f = 1 - g.half, b = g.half, cpu = (t) => all || t !== g.me, sum = (x) => x.s[0] + x.s[1] + x.s[2];
     if (cpu(f) && g.ros[f].pen.length) {
-      const pc = g.pc[f], row = g.box ? g.box.pit[f] : null, ra = row ? row[3] : 0, lead = g.R[f] - g.R[b], on = g.bases.some((v) => v != null);
+      const R = g.ros[f], pc = g.pc[f], row = g.box ? g.box.pit[f] : null, ra = row ? row[3] : 0, lead = g.R[f] - g.R[b], on = g.bases.some((v) => v != null);
+      const cl = R.closer && R.pen.includes(R.closer) ? R.closer : null;      // 아직 나오지 않은 마무리 투수
+      const first = !(g.box && g.box.pre && g.box.pre[f].length);              // 선발 투수가 아직 던지고 있다
       let p = pc >= 110 ? 1 : pc >= 95 ? 0.45 : pc >= 80 ? (on ? 0.18 : 0.05) : 0;
       if (ra >= 7 && pc >= 30) p = Math.max(p, 0.7); else if (ra >= 5 && pc >= 45) p = Math.max(p, on ? 0.3 : 0.1);       // 많이 맞았다
-      const save = g.inn >= 8 && lead > 0 && lead <= 3;                                                                   // 막판에 조금 앞서 있다: 가장 좋은 투수로 지킨다
+      const save = g.inn >= 8 && lead > 0 && lead <= 3;                                                                   // 막판에 조금 앞서 있다: 좋은 투수로 지킨다
       if (save && pc >= 55) p = Math.max(p, g.outs === 0 && !on ? 0.7 : 0.25);
+      // 세이브 상황(9회 이후, 1~3점 앞섬)에는 마무리 투수를 올린다. 선발이 적은 공으로 잘 막고 있으면 그대로 맡기기도 한다
+      const closeIt = !!cl && g.inn >= 9 && lead > 0 && lead <= 3;
+      if (closeIt) p = Math.max(p, first && pc < 90 && ra <= 2 ? 0.3 : g.outs === 0 && !on ? 0.9 : 0.6);
       if (Math.random() < p) {
-        const pen = g.ros[f].pen.map((id) => benchPlayer(f, id)).filter(Boolean).sort((x, y) => sum(y) - sum(x));       // 좋은 투수는 막판을 위해 아껴 둔다
-        const x = pen.length && swap(f, 'pit', pen[save || g.inn >= 9 ? 0 : pen.length - 1].id);
+        const pen = R.pen.map((id) => benchPlayer(f, id)).filter(Boolean).sort((x, y) => sum(y) - sum(x));
+        const mids = pen.filter((x) => x.id !== cl);                             // 중간계투 (좋은 순서)
+        // 마무리는 세이브 상황과 9회 이후의 동점에 올린다. 그 밖에는 중간계투: 막판에 조금 앞서 있으면 좋은 투수부터, 아니면 좋은 투수를 아껴 둔다.
+        // 중간계투가 다 나갔으면 마무리라도 올린다
+        const who = closeIt || (cl && g.inn >= 9 && lead === 0) || !mids.length ? pen.find((x) => x.id === cl) || pen[0] : mids[save ? 0 : mids.length - 1];
+        const x = who && swap(f, 'pit', who.id);
         if (x) done.push(x);
       }
     }
@@ -706,7 +715,7 @@ const Game = (() => {
   const SUB_NAME = { pit: '투수 교체', ph: '대타', pr: '대주자', def: '선수 교체' };
   function showSub(x, lead) {
     const tm = teamById(g.teams[x.t]);
-    banner(SUB_NAME[x.kind], `${tm.nick} · ${x.out.name} → ${x.in.name}`, 2000);
+    banner(x.kind === 'pit' && x.closer ? '마무리 투수' : SUB_NAME[x.kind], `${tm.nick} · ${x.out.name} → ${x.in.name}`, 2000);
     talk('sub', { lead: !!lead, sub: { kind: x.kind, t: x.t, team: tm, out: x.out.name, in: x.in.name, mine: x.t === g.me, pc: x.pc || 0, slot: x.slot == null ? -1 : x.slot } });
     S.wait = Math.max(S.wait || 0, 6500);
   }
@@ -1109,6 +1118,11 @@ const Game = (() => {
       const used = R.batters.map((x) => x.id).concat(R.pitcher.id), r = cardById(R.pitcher.id) ? null : cpuRoster(g.teams[t]);
       Object.assign(R, r ? { bench: r.bench.map((x) => x.id), pen: r.pen.map((x) => x.id) } : userBench(used));
     });
+    g.ros.forEach((R, t) => {   // 예전에 저장한 경기에는 마무리 투수가 정해져 있지 않다
+      if (R.closer !== undefined) return;
+      const c = cardById(R.pitcher.id) ? Store.closer() : cpuRoster(g.teams[t]).closer;
+      R.closer = c && R.pen.includes(c) ? c : null;
+    });
     const mySub = opts.sub || null; opts.sub = null;   // 방금 내가 한 선수 교체 (ui.js 가 넘겨준다)
     season = null;
     if (!opts.practice && cfg.league) {
@@ -1151,7 +1165,7 @@ const Game = (() => {
     const t = g.me, R = g.ros[t], bat = g.half === t, cur = !bat ? -1 : g.pend ? (g.outs >= 3 ? -1 : (g.idx[t] + 1) % 9) : g.idx[t];
     return {
       batting: bat, cur, bases: bat ? g.bases.slice() : [null, null, null], batters: R.batters, pitcher: R.pitcher, pc: g.pc[t], tired: tire(g.pc[t]),
-      bench: R.bench.map((id) => benchPlayer(t, id)).filter(Boolean), pen: R.pen.map((id) => benchPlayer(t, id)).filter(Boolean),
+      bench: R.bench.map((id) => benchPlayer(t, id)).filter(Boolean), pen: R.pen.map((id) => benchPlayer(t, id)).filter(Boolean), closer: R.closer || null,
     };
   }
   const sub = (kind, id, slot) => (g && !cfg.practice && !g.over ? swap(g.me, kind, id, slot) : null);

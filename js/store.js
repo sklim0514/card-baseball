@@ -11,6 +11,7 @@ const Store = (() => {
     owned: {},        // { 카드id: { up: [0,0,0] } }
     lineup: [],       // 타순 (타자 카드 id 9개)
     starter: null,    // 선발 투수 카드 id
+    closer: null,     // 마무리 투수 카드 id (정하지 않았으면 불펜에서 가장 좋은 투수가 맡는다)
     league: null, game: null, sound: true,
     benchGift: false, // 후보 선수 선물(후보 타자 2명 · 후보 투수 2명)을 받았는지
     coinGift: false,  // Claude 안(아티팩트)에서 주는 코인 선물을 받았는지
@@ -425,38 +426,57 @@ const Store = (() => {
     state.starter = id; save(true);
     return true;
   }
+  /* ----- 투수의 역할: 선발 · 중간계투 · 마무리 -----
+     선발이 아닌 투수는 불펜이다. 그 가운데 한 명이 마무리 투수이고 나머지는 중간계투다.
+     마무리를 따로 정하지 않았으면 불펜에서 가장 좋은 투수가 맡는다 (불펜 투수가 한 명뿐이면 마무리 없이 중간계투다) */
+  const statSum = (p) => p.s[0] + p.s[1] + p.s[2];
+  // 좋은 순서: 능력치 합(코인으로 올린 것 포함)이 높은 쪽, 같으면 등급이 높은 쪽
+  const byBest = (a, b) => statSum(b) - statSum(a) || GRADES[b.g].rank - GRADES[a.g].rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const myCards = (kind) => Object.keys(state.owned).filter((id) => { const c = cardById(id); return c && c.kind === kind; }).map(live);
+  // 불펜 투수들 (좋은 순서)
+  const relievers = () => myCards('pit').filter((p) => p.id !== state.starter).sort(byBest);
+  // 마무리 투수의 id (없으면 null)
+  function closer() {
+    const rel = relievers();
+    if (rel.length < 2) return null;
+    return rel.some((p) => p.id === state.closer) ? state.closer : rel[0].id;
+  }
+  const pitRole = (id) => (id === state.starter ? 'starter' : id === closer() ? 'closer' : 'middle');
+  // 불펜 투수 한 명을 마무리로 정한다 (그때까지의 마무리는 중간계투가 된다)
+  function setCloser(id) {
+    const rel = relievers();
+    if (rel.length < 2 || !rel.some((p) => p.id === id) || closer() === id) return false;
+    state.closer = id; save(true);
+    return true;
+  }
   /* ----- 자동 라인업 -----
-     가진 선수 가운데 능력치 합(코인으로 올린 것 포함)이 높은 타자 9명과 투수 1명을 고른다 (합이 같으면 등급이 높은 쪽).
+     가진 선수 가운데 좋은 순서로 타자 9명, 선발 투수, 마무리 투수(그다음으로 좋은 투수)를 고른다.
      타순: 힘 좋은 세 명이 3·4·5번(가장 센 타자가 4번), 남은 타자 가운데 발 빠른 두 명이 1·2번, 나머지는 능력치 합 순서로 6~9번 */
   function bestLineup() {
-    const sum = (p) => p.s[0] + p.s[1] + p.s[2];
-    const rank = (a, b) => sum(b) - sum(a) || GRADES[b.g].rank - GRADES[a.g].rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    const by = (i) => (a, b) => b.s[i] - a.s[i] || rank(a, b);
-    const mine = Object.keys(state.owned).filter((id) => cardById(id)).map(live);
-    const bats = mine.filter((p) => p.kind === 'bat').sort(rank).slice(0, 9);
-    const pit = mine.filter((p) => p.kind === 'pit').sort(rank)[0];
+    const by = (i) => (a, b) => b.s[i] - a.s[i] || byBest(a, b);
+    const bats = myCards('bat').sort(byBest).slice(0, 9), pits = myCards('pit').sort(byBest);
     const power = bats.slice().sort(by(0)).slice(0, 3);
     const rest = bats.filter((p) => !power.includes(p));
     const fast = rest.slice().sort(by(2)).slice(0, 2);
-    const tail = rest.filter((p) => !fast.includes(p)).sort(rank);
+    const tail = rest.filter((p) => !fast.includes(p)).sort(byBest);
     const order = [fast[0], fast[1], power[1], power[0], power[2], ...tail].filter(Boolean);
-    return { lineup: order.map((p) => p.id), starter: pit ? pit.id : state.starter };
+    return { lineup: order.map((p) => p.id), starter: pits[0] ? pits[0].id : state.starter, closer: pits.length >= 3 ? pits[1].id : null };
   }
   // 지금 라인업이 자동 라인업과 같은지
   function lineupIsBest(best) {
     best = best || bestLineup();
-    return best.starter === state.starter && best.lineup.length === state.lineup.length && best.lineup.every((id, i) => id === state.lineup[i]);
+    return best.starter === state.starter && best.closer === closer() && best.lineup.length === state.lineup.length && best.lineup.every((id, i) => id === state.lineup[i]);
   }
   // 자동 라인업으로 바꾼다 → 바꿨으면 true (타자가 9명이 안 되거나 이미 같으면 false)
   function autoLineup() {
     const best = bestLineup();
     if (best.lineup.length !== 9 || !best.starter || lineupIsBest(best)) return false;
-    state.lineup = best.lineup; state.starter = best.starter; save(true);
+    state.lineup = best.lineup; state.starter = best.starter; state.closer = best.closer; save(true);
     return true;
   }
 
   const api = {
-    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, giftBench, giftCoins, buyPack, setLineup, setStarter, bestLineup, lineupIsBest, autoLineup,
+    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, giftBench, giftCoins, buyPack, setLineup, setStarter, bestLineup, lineupIsBest, autoLineup, relievers, closer, pitRole, setCloser,
     online, user: () => (online() ? Cloud.user() : null), ready: () => !online() || !!meta,
     signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick, isAdmin, setCoins, COIN_MAX,
     checkGifts, pendingGifts, claimGift, adminFind, adminList, adminGifts, adminSend, adminRecall, GIFT_MAX,

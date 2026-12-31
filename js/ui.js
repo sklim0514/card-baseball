@@ -471,7 +471,8 @@ const UI = (() => {
     show('scr-roster'); topbar('#rosterBar', { back: true, title: '선수단' });
     const owned = (c) => !!st.owned[c.id], mine = ALL_CARDS.filter(owned), byGrade = rosterView === 'grade';
     const bench = mine.filter((c) => !st.lineup.includes(c.id) && c.id !== st.starter).sort((a, b) => GRADES[b.g].rank - GRADES[a.g].rank);
-    const roleOf = (id) => { const i = st.lineup.indexOf(id); return i >= 0 ? `${i + 1}번` : id === st.starter ? '선발' : '후보'; };
+    const closer = Store.closer();   // 마무리 투수 (없으면 null)
+    const roleOf = (id) => { const i = st.lineup.indexOf(id); return i >= 0 ? `${i + 1}번` : id === st.starter ? '선발' : id === closer ? '마무리' : cardById(id).kind === 'pit' ? '계투' : '후보'; };
     const mineEl = (c) => cardEl(c.id, { button: true, badge: roleOf(c.id), season: true });
     const anyEl = (c) => cardEl(c.id, owned(c) ? { button: true, season: true } : { cls: 'dim', badge: '미보유', season: true });
     $('#roster').innerHTML = `
@@ -501,9 +502,10 @@ const UI = (() => {
       });
     } else if (tab === 'mine') {
       group('선발 라인업', '타자 9명 · 투수 1명', [...st.lineup, st.starter].map(cardById), mineEl);
-      const bb = bench.filter((c) => c.kind === 'bat'), bp = bench.filter((c) => c.kind === 'pit');
+      const bb = bench.filter((c) => c.kind === 'bat'), bp = bench.filter((c) => c.kind === 'pit'), mid = bp.filter((c) => c.id !== closer), cl = bp.filter((c) => c.id === closer);
       group('후보 타자', `${bb.length}명 · 경기 중에 대타로 넣을 수 있어요`, bb, mineEl, '', '후보 타자가 없어요. 상점에서 선수팩을 사면 늘어나요.');
-      group('후보 투수', `${bp.length}명 · 경기 중에 투수를 바꿀 수 있어요`, bp, mineEl, '', '후보 투수가 없어요. 상점에서 선수팩을 사면 늘어나요.');
+      group('중간계투', `${mid.length}명 · 선발 다음에 올리는 투수예요`, mid, mineEl, '', '중간계투가 없어요. 상점에서 선수팩을 사면 늘어나요.');
+      group('마무리 투수', cl.length ? '1명 · 경기의 마지막을 맡겨요' : '불펜 투수가 2명 이상이면 생겨요', cl, mineEl, '', '아직 마무리 투수가 없어요.');
     } else {
       group('타자', `${BATTERS.filter(owned).length} / ${BATTERS.length}장`, BATTERS, anyEl);
       group('투수', `${PITCHERS.filter(owned).length} / ${PITCHERS.length}장`, PITCHERS, anyEl);
@@ -524,11 +526,11 @@ const UI = (() => {
     };
     // 지금 자리와 견준 표시: 후보에서 올라오면 "새로", 타순만 바뀌면 "3번에서"
     const was = (id, i) => { const j = st.lineup.indexOf(id); return j < 0 ? '새로' : j !== i ? `${j + 1}번에서` : ''; };
-    const out = st.lineup.filter((id) => !best.lineup.includes(id)).concat(best.starter !== st.starter && st.starter ? [st.starter] : []).map((id) => Store.live(id).name);
+    const out = st.lineup.filter((id) => !best.lineup.includes(id)).map((id) => Store.live(id).name);   // 타순에서 빠지는 타자들
     const v = await modal(`<p class="kicker">자동 라인업</p><h3>가장 좋은 선수로 짤까요?</h3>
-      <p class="inst">능력치 합이 높은 타자 9명과 투수 1명이에요. <b>1·2번</b>은 발 빠른 타자, <b>3·4·5번</b>은 힘 좋은 타자로 놓았어요.</p>
-      <ol class="pick-list sub-list auto-list">${best.lineup.map((id, i) => row(id, i + 1, BAT_STATS, was(id, i))).join('')}${row(best.starter, '투', PIT_STATS, best.starter !== st.starter ? '새로' : '')}</ol>
-      ${out.length ? `<p class="note">후보로 가는 선수: ${out.map(esc).join(', ')}</p>` : ''}
+      <p class="inst">능력치 합이 높은 타자 9명과 선발 투수${best.closer ? ', 그다음으로 좋은 투수를 마무리로 골랐어요' : '예요'}. <b>1·2번</b>은 발 빠른 타자, <b>3·4·5번</b>은 힘 좋은 타자로 놓았어요.</p>
+      <ol class="pick-list sub-list auto-list">${best.lineup.map((id, i) => row(id, i + 1, BAT_STATS, was(id, i))).join('')}${row(best.starter, '선', PIT_STATS, best.starter !== st.starter ? '새로' : '')}${best.closer ? row(best.closer, '마', PIT_STATS, best.closer !== Store.closer() ? '새로' : '') : ''}</ol>
+      ${out.length ? `<p class="note">후보로 가는 타자: ${out.map(esc).join(', ')}</p>` : ''}
       ${st.game ? '<p class="note">하던 경기에는 그때의 선수 그대로 나가요. 바꾼 내용은 다음 경기부터예요.</p>' : ''}
       <div class="modal-actions"><button type="button" class="btn ghost" data-v="">취소</button><button type="button" class="btn" data-v="ok">이대로 정하기</button></div>`);
     if (v !== 'ok') return;
@@ -545,7 +547,8 @@ const UI = (() => {
           ? `<div class="order"><span>타순 <b>${idx + 1}번</b></span><button type="button" class="btn small ghost" data-ord="-1" ${idx === 0 ? 'disabled' : ''}>앞으로</button><button type="button" class="btn small ghost" data-ord="1" ${idx === 8 ? 'disabled' : ''}>뒤로</button></div>`
           : bat ? '<div class="order"><span>후보 타자</span><button type="button" class="btn small" data-pick="1">타순에 넣기</button></div>'
             : id === st.starter ? '<div class="order"><span><b>선발 투수</b>로 나가요</span></div>'
-              : '<div class="order"><span>후보 투수</span><button type="button" class="btn small" data-starter="1">선발 투수로</button></div>';
+              : Store.pitRole(id) === 'closer' ? '<div class="order"><span><b>마무리 투수</b>예요</span><button type="button" class="btn small ghost" data-starter="1">선발 투수로</button></div>'
+                : `<div class="order"><span>중간계투</span><button type="button" class="btn small" data-starter="1">선발 투수로</button>${Store.relievers().length >= 2 ? '<button type="button" class="btn small ghost" data-closer="1">마무리 투수로</button>' : ''}</div>`;
         const side = picking
           ? `<p>누구 자리에 넣을까요? 그 선수는 후보가 돼요.</p>
             <ol class="pick-list">${st.lineup.map((lid, i) => { const q = Store.live(lid); return `<li><button type="button" data-slot="${i}"><span class="ord">${i + 1}</span><b>${esc(q.name)}</b><em>파워 ${q.s[0]} · 수비 ${q.s[1]} · 주력 ${q.s[2]}</em></button></li>`; }).join('')}</ol>
@@ -574,6 +577,7 @@ const UI = (() => {
         if (pk) { picking = pk.dataset.pick === '1'; Sfx.click(); paint(); }
         if (slot && Store.setLineup(+slot.dataset.slot, id)) { picking = false; Sfx.click(); paint(); toast(`${+slot.dataset.slot + 1}번 타순에 넣었어요`); }
         if (hit('starter') && Store.setStarter(id)) { Sfx.click(); paint(); toast('선발 투수로 정했어요'); }
+        if (hit('closer') && Store.setCloser(id)) { Sfx.click(); paint(); toast('마무리 투수로 정했어요'); }
       };
       paint();
     }).then(() => { if (current === 'scr-roster') roster(tab); });
@@ -665,7 +669,7 @@ const UI = (() => {
   // [열쇠, 머리글, 적는 법, 기본 정렬(−1 큰 것부터 · 1 작은 것부터)]
   const BAT_COLS = [['avg', '타율', (r) => f3(r.avg), -1], ['g', '경기'], ['pa', '타석'], ['ab', '타수'], ['h', '안타'], ['d', '2루타'], ['t', '3루타'], ['hr', '홈런'], ['rbi', '타점'], ['r', '득점'], ['bb', '볼넷'], ['so', '삼진'],
     ['obp', '출루율', (r) => f3(r.obp), -1], ['slg', '장타율', (r) => f3(r.slg), -1], ['ops', 'OPS', (r) => f3(r.ops), -1]];
-  const PIT_COLS = [['era', '방어율', (r) => f2(r.era), 1], ['g', '경기'], ['w', '승'], ['l', '패'], ['outs', '이닝', (r) => Stats.ip(r.outs)], ['so', '탈삼진'], ['bb', '볼넷'], ['h', '피안타'], ['hr', '피홈런'], ['r', '실점'], ['er', '자책점'],
+  const PIT_COLS = [['era', '방어율', (r) => f2(r.era), 1], ['g', '경기'], ['w', '승'], ['l', '패'], ['sv', '세이브'], ['hd', '홀드'], ['outs', '이닝', (r) => Stats.ip(r.outs)], ['so', '탈삼진'], ['bb', '볼넷'], ['h', '피안타'], ['hr', '피홈런'], ['r', '실점'], ['er', '자책점'],
     ['whip', 'WHIP', (r) => f2(r.whip), 1]];
   let statsTab = 'team', statsScope = 'mine';
   const statsSort = { bat: 'avg', pit: 'era' };
@@ -743,12 +747,12 @@ const UI = (() => {
     const row = liveRow(id), r = c.kind === 'bat' ? Stats.batOf(lg, st.team, id, row) : Stats.pitOf(lg, st.team, id, row);
     return (c.kind === 'bat' ? r.pa : r.g || r.outs || r.h || r.bb) ? r : null;
   }
-  // 선수단 카드에 적는 이번 시즌 기록 두 줄: 타자는 타율 / 홈런·타점, 투수는 방어율 / 승패·삼진 (아직 뛴 적이 없으면 –)
+  // 선수단 카드에 적는 이번 시즌 기록 두 줄: 타자는 타율 / 홈런·타점, 투수는 방어율 / 승패·삼진(세이브나 홀드가 있으면 그것) (아직 뛴 적이 없으면 –)
   function recOf(id) {
     const r = myRec(id), n = (v) => `<b>${r ? v : '–'}</b>`;
     const rows = cardById(id).kind === 'bat'
       ? [['타율', r && r.ab ? f3(r.avg) : '–'], [`홈런 ${n(r && r.hr)}`, `타점 ${n(r && r.rbi)}`]]
-      : [['방어율', r && r.outs ? f2(r.era) : '–'], [r ? `<b>${r.w}</b>승 <b>${r.l}</b>패` : '승패 <b>–</b>', `삼진 ${n(r && r.so)}`]];
+      : [['방어율', r && r.outs ? f2(r.era) : '–'], [r ? `<b>${r.w}</b>승 <b>${r.l}</b>패` : '승패 <b>–</b>', r && r.sv ? `세이브 ${n(r.sv)}` : r && r.hd ? `홀드 ${n(r.hd)}` : `삼진 ${n(r && r.so)}`]];
     return `<div class="card-rec"><p><span>${rows[0][0]}</span><b>${rows[0][1]}</b></p><p><span>${rows[1][0]}</span><span>${rows[1][1]}</span></p></div>`;
   }
   // 선수 상세 창에 적는 이번 시즌 기록
@@ -757,7 +761,7 @@ const UI = (() => {
     if (!r) return st.league && ((st.league.stats && st.league.stats[st.team]) || liveBox()) && st.owned[id] ? '<p class="season">이번 시즌에는 아직 경기에 나가지 않았어요.</p>' : '';
     const cells = cardById(id).kind === 'bat'
       ? [['타율', f3(r.avg), 1], ['출루율', f3(r.obp)], ['장타율', f3(r.slg)], ['OPS', f3(r.ops)], ['경기', r.g], ['타수', r.ab], ['안타', r.h], ['2루타', r.d], ['3루타', r.t], ['홈런', r.hr], ['타점', r.rbi], ['득점', r.r], ['볼넷', r.bb], ['삼진', r.so]]
-      : [['방어율', f2(r.era), 1], ['WHIP', f2(r.whip)], ['승', r.w], ['패', r.l], ['경기', r.g], ['이닝', Stats.ip(r.outs)], ['탈삼진', r.so], ['볼넷', r.bb], ['피안타', r.h], ['피홈런', r.hr], ['실점', r.r], ['자책점', r.er]];
+      : [['방어율', f2(r.era), 1], ['WHIP', f2(r.whip)], ['승', r.w], ['패', r.l], ['세이브', r.sv], ['홀드', r.hd], ['경기', r.g], ['이닝', Stats.ip(r.outs)], ['탈삼진', r.so], ['볼넷', r.bb], ['피안타', r.h], ['피홈런', r.hr], ['실점', r.r], ['자책점', r.er]];
     return `<div class="season"><p>이번 시즌 기록</p><dl class="recs">${cells.map(([k, v, key]) => `<div${key ? ' class="key"' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>`;
   }
   // 경기 결과 화면에 적는 오늘 내 팀의 기록 (시즌 기록에 더한 뒤에 부른다)
@@ -773,10 +777,10 @@ const UI = (() => {
     const rows = rs.batters.map((bt, i) => gone.filter((x) => x.slot === i).map((x) => ({ id: x.id, name: Stats.nameOf(st.team, x.id), row: x.row })).concat({ id: bt.id, name: bt.name, row: box.bat[t][i] })
       .map((x, k) => line(k ? '' : i + 1, x.name, x.id, x.row)).join('')).join('');
     const pits = (box.pre ? box.pre[t] : []).map((x) => ({ id: x.id, name: Stats.nameOf(st.team, x.id), row: x.row })).concat({ id: rs.pitcher.id, name: rs.pitcher.name, row: box.pit[t] });
-    const got = Stats.decided(box, t, diff);
+    const got = Stats.decided(box, t, diff), rf = Stats.relief(box, t, diff);
     const plines = pits.map((x, k) => {
       const q = Stats.pit(x.row), sp = Stats.pitOf(lg, st.team, x.id);
-      return `투수 <b>${esc(x.name)}</b> · ${Stats.ip(q.outs)}이닝 ${q.r}실점(${q.er}자책) · 탈삼진 ${q.so} · 볼넷 ${q.bb}${k === got ? (diff > 0 ? ' · 승리 투수' : ' · 패전 투수') : ''} · 시즌 방어율 <b>${f2(sp.era)}</b>`;
+      return `투수 <b>${esc(x.name)}</b> · ${Stats.ip(q.outs)}이닝 ${q.r}실점(${q.er}자책) · 탈삼진 ${q.so} · 볼넷 ${q.bb}${k === got ? (diff > 0 ? ' · 승리 투수' : ' · 패전 투수') : k === rf.sv ? ' · 세이브' : rf.hd.includes(k) ? ' · 홀드' : ''} · 시즌 방어율 <b>${f2(sp.era)}</b>`;
     }).join('<br>');
     return `<div class="tblwrap"><table class="rank stat box"><thead><tr><th>타순</th><th class="l">오늘의 타자</th><th>타수</th><th>안타</th><th>홈런</th><th>타점</th><th>득점</th><th>볼넷</th><th>삼진</th><th>시즌 타율</th></tr></thead><tbody>${rows}</tbody></table></div>
       <p class="season">${plines}${g.boxPart ? '<br>이어서 한 경기라서 기록지는 이어 한 뒤의 것만 적혔어요.' : ''}</p>`;
@@ -861,8 +865,9 @@ const UI = (() => {
         const avg = (q) => f3(Stats.batOf(lg, st.team, q.id, liveRow(q.id)).avg), era = (q) => f2(Stats.pitOf(lg, st.team, q.id, liveRow(q.id)).era);
         const tag = (i) => (i === I.cur ? ' <i class="tag now">지금 타석</i>' : I.bases.indexOf(i) >= 0 ? ` <i class="tag now">${I.bases.indexOf(i) + 1}루 주자</i>` : '');
         const grade = (q) => (q.g ? ` <i class="tag">${GRADES[q.g].name}</i>` : '');
+        const role = (q) => (q.id === I.closer ? ' <i class="tag now">마무리</i>' : ' <i class="tag">중간계투</i>');
         const batLi = (q) => `<li><button type="button" data-in="${esc(q.id)}"><span class="ord">${q.hand === 'L' ? '좌' : '우'}</span><b>${esc(q.name)}${grade(q)}</b><em>파워 ${q.s[0]} · 수비 ${q.s[1]} · 주력 ${q.s[2]} · 타율 ${avg(q)}</em></button></li>`;
-        const pitLi = (q) => `<li><button type="button" data-in="${esc(q.id)}"><span class="ord">${q.hand === 'L' ? '좌' : '우'}</span><b>${esc(q.name)}${grade(q)}</b><em>구속 ${q.s[0]} · 제구 ${q.s[1]} · 변화 ${q.s[2]} · 방어율 ${era(q)} · ${q.pitches.map((c) => PITCH_TYPES[c].name).join(', ')}</em></button></li>`;
+        const pitLi = (q) => `<li><button type="button" data-in="${esc(q.id)}"><span class="ord">${q.hand === 'L' ? '좌' : '우'}</span><b>${esc(q.name)}${grade(q)}${role(q)}</b><em>구속 ${q.s[0]} · 제구 ${q.s[1]} · 변화 ${q.s[2]} · 방어율 ${era(q)} · ${q.pitches.map((c) => PITCH_TYPES[c].name).join(', ')}</em></button></li>`;
         let body;
         if (pick) {
           const q = (tab === 'pit' ? I.pen : I.bench).find((x) => x.id === pick), from = tab === 'pit' ? I.pitcher : I.batters[out];
@@ -872,7 +877,7 @@ const UI = (() => {
         } else {
           if (tab === 'pit') {
             body = `<p class="sub-now">지금 투수 <b>${esc(I.pitcher.name)}</b> · 투구수 ${I.pc}${I.tired > 0 ? ' · <span class="warn">지쳤어요</span>' : ''}</p>`
-              + (I.pen.length ? `<p class="inst">누구를 올릴까요?</p><ol class="pick-list sub-list">${I.pen.map(pitLi).join('')}</ol>` : '<p class="hint">후보 투수가 없어요. 상점에서 선수팩을 사면 늘어나요.</p>');
+              + (I.pen.length ? `<p class="inst">누구를 올릴까요?</p><ol class="pick-list sub-list">${I.pen.map(pitLi).join('')}</ol>` : '<p class="hint">불펜 투수가 없어요. 상점에서 선수팩을 사면 늘어나요.</p>');
           } else if (out < 0) {
             body = `<p class="inst">누구를 뺄까요?</p><ol class="pick-list sub-list">${I.batters.map((q, i) => `<li><button type="button" data-out="${i}"><span class="ord">${i + 1}</span><b>${esc(q.name)}${tag(i)}</b><em>${esc(q.pos)} · 파워 ${q.s[0]} · 수비 ${q.s[1]} · 주력 ${q.s[2]}</em></button></li>`).join('')}</ol>`;
           } else {

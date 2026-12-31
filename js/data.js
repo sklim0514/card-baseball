@@ -239,7 +239,10 @@ function cpuRoster(teamId) {
     while (ps.length < 2 + (r() < 0.5 ? 1 : 0)) { const b = brkPool[Math.floor(r() * brkPool.length)]; if (!ps.includes(b)) ps.push(b); }
     return { id: teamId + '-r' + i, name: name(), no: no(), hand: r() < 0.3 ? 'L' : 'R', kind: 'pit', s: [st(4), st(-2), st(0)], pitches: ps };
   });
-  return { batters, pitcher, bench, pen };
+  // 마무리 투수: 후보 투수 가운데 능력치 합이 가장 높은 투수 (나머지 둘은 중간계투)
+  const total = (x) => x.s[0] + x.s[1] + x.s[2];
+  const closer = pen.slice().sort((a, b) => total(b) - total(a))[0].id;
+  return { batters, pitcher, bench, pen, closer };
 }
 
 /* ---------- 선수팩 ---------- */

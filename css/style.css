@@ -352,7 +352,7 @@ button.card:hover { transform: translateY(-4px); }
 .rost-body { display: flex; flex-direction: column; gap: 22px; }
 .gsec { display: flex; flex-direction: column; gap: 10px; }
 .ghead { display: flex; align-items: baseline; gap: 10px; margin: 0; padding-left: 10px; border-left: 6px solid var(--g1); font-family: var(--fd); font-weight: 400; font-size: 22px; line-height: 1.2; }
-.ghead b { font-weight: 400; }
+.ghead b { font-weight: 400; flex: none; white-space: nowrap; }   /* 제목은 줄이 바뀌지 않게 (설명이 길면 설명 쪽이 접힌다) */
 .gsec[class*="g-"] .ghead b { color: var(--g1); }
 .ghead span { font-family: var(--fb); font-size: 14px; color: var(--dim); }
 .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -542,7 +542,7 @@ button.card:hover { transform: translateY(-4px); }
 .ups b { font-family: var(--fl); font-weight: 900; font-size: 24px; }
 .ups em { font-style: normal; color: var(--amber); text-align: center; }
 .ups .btn { padding-left: 6px; padding-right: 6px; }
-.order { display: flex; align-items: center; gap: 8px; } .order span { flex: 1; } .order b { color: var(--amber); font-weight: 400; }
+.order { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .order span { flex: 1; white-space: nowrap; } .order b { color: var(--amber); font-weight: 400; }
 .detail-side > .btn { align-self: flex-end; }
 .hzbox { display: flex; align-items: center; gap: 12px; background: var(--night2); border-radius: 12px; padding: 8px 12px; }
 .modal-box .hzbox p { font-size: 13.5px; line-height: 1.45; }
