@@ -604,6 +604,7 @@ const Game = (() => {
     const A = 1.45, P = { t0: now, res, segs: [], fm: [], rm: [], end: 0, done: false, hrAt: -1 };
     const seg = (t0, t1, a, b, arc = 0, bounce = 0) => P.segs.push({ t0, t1, a, b, arc, bounce });
     const fmove = (pos, to, t0, t1) => { const f = S.fielders[pos]; if (f) P.fm.push({ pos, from: [f.x, f.y], to, t0, t1 }); };
+    const home0 = {}; for (const pos in S.fielders) home0[pos] = [S.fielders[pos].x, S.fielders[pos].y];
     const start = [at[0], 1, at[2]], L = res.land, B1 = [63.64, 63.64], B2 = [0, 127.28];
     if (res.kind !== 'ground') {
       const T = clamp(res.hang / A, 0.7, 3.3);
@@ -661,6 +662,19 @@ const Game = (() => {
       P.rm.push({ who: m.who, from: m.from, to: m.to, t0: 0.12, t1: 0.12 + (m.to - m.from) * (lateOut ? (P.end - 0.2) / (m.to - m.from) : per), out: !!m.out });
     });
     P.end = Math.max(P.end, ...P.rm.filter((r) => !r.out).map((r) => r.t1 + 0.1)) + 0.2;
+    // 수비수의 받기 · 던지기: 공의 구간이 끝나는 곳에 있는 수비수는 받고, 구간이 시작하는 곳에 있는 수비수는 던진다
+    const posAt = (pos, t) => {
+      let xy = home0[pos];
+      P.fm.forEach((m) => { if (m.pos === pos && t >= m.t0) { const u = smooth(clamp((t - m.t0) / (m.t1 - m.t0), 0, 1)); xy = [lerp(m.from[0], m.to[0], u), lerp(m.from[1], m.to[1], u)]; } });
+      return xy;
+    };
+    const who = (xy, t) => { let best = null, bd = 9; for (const pos in home0) { const q = posAt(pos, t), d = Math.hypot(q[0] - xy[0], q[1] - xy[1]); if (d < bd) { bd = d; best = pos; } } return best; };
+    P.acts = [];
+    P.segs.forEach((sg, i) => {
+      const dir = [sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]];
+      if (i > 0 && sg.a[2] >= 4) { const pos = who(sg.a, sg.t0); if (pos) P.acts.push({ pos, kind: 'throw', t: sg.t0, dir }); }
+      if (sg.b[2] >= 1 && sg.b[2] < 10 && res.type !== 'HR') { const pos = who(sg.b, sg.t1); if (pos) P.acts.push({ pos, kind: 'catch', t: sg.t1, dir: [-dir[0], -dir[1]] }); }
+    });
     return P;
   }
   function updatePlay(now) {
@@ -990,6 +1004,12 @@ const Game = (() => {
     if (R) ctx.clearRect(0, 0, W, H); else Field.draw(ctx, { time: t, cheer: S.cheer, board });
     const fT = teamById(g.teams[1 - g.half]), bT = teamById(g.teams[g.half]), pit = pitcher(), list = [];
     // 수비수
+    const act = (pos) => {      // 지금 이 수비수가 하고 있는 받기 · 던지기 (없으면 null)
+      if (!S.play || !S.play.acts) return null;
+      const te = (now - S.play.t0) / 1000; let hit = null;
+      S.play.acts.forEach((a) => { if (a.pos !== pos) return; const d = te - a.t; if (a.kind === 'throw' ? d > -0.45 && d < 0.55 : d > -0.5 && d < 0.4) { if (!hit || a.kind === 'throw') hit = { clip: [a.kind, d], dir: a.dir, kind: a.kind, d }; } });
+      return hit;
+    };
     for (const pos in S.fielders) {
       const f = S.fielders[pos];
       if (pos === '포수') { if (camU > 0.5) list.push({ x: f.x, y: f.y, look: lookOf(fldRos().batters.find((b) => b.pos === '포수') || pit), team: fT, pose: Art.READY, head: 'helmet', glove: 'R', alpha: (camU - 0.5) * 2 }); continue; }
@@ -1001,7 +1021,9 @@ const Game = (() => {
         continue;
       }
       const pl = fldRos().batters.find((b) => b.pos === pos);
-      list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, pose: f.run ? Art.runPose(t * 14 + f.x) : Art.READY, glove: 'R' });
+      const ac = act(pos);
+      if (ac && !(f.run && ac.kind === 'catch' && ac.d < -0.2)) list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, pose: Object.assign({}, Art.READY, { clip: ac.clip }), dir: ac.dir, glove: 'R' });
+      else list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, pose: f.run ? Art.runPose(t * 14 + f.x) : Art.READY, glove: 'R' });
     }
     // 주자
     const runner = (who, bpos, moving) => {

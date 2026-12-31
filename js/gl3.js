@@ -145,6 +145,7 @@ const G3 = (() => {
   // 동작의 한 순간: 게임의 진행 정도를 실제 동작의 시간으로 옮긴다 (공을 놓는 때 · 맞히는 때를 서로 맞춘다)
   function clipTime(c, kind, u, tm) {
     const key = c.key / c.fps;
+    if (kind === 'throw' || kind === 'catch') return key + u;      // 받기 · 던지기: u 는 그 순간에서 몇 초 떨어졌는가
     if (kind === 'run') { const cyc = (c.n - 1) / c.fps, v = u * 0.7 / (Math.PI * 2); return (v - Math.floor(v)) * cyc; }      // 달리기: 한 바퀴(두 걸음)를 되풀이한다
     if (kind === 'pitch') { const R = Art.RELEASE; return u <= R ? key - (R - u) / R * 2.1 : key + (u - R) / (1 - R) * 0.95; }
     if (u <= 0) return key - 0.3 - (0.55 + 0.55 * Math.sin((tm || 0) * 0.9));      // 기다릴 때: 실제 준비 자세의 작은 움직임을 천천히 오간다
@@ -533,7 +534,7 @@ const G3 = (() => {
         }
         const SKc = rgb(SK), tint = [0, 1, 2].map((q) => Math.min(1.3, 1 + (SKc[q] / [0.9, 0.72, 0.62][q] - 1) * 0.6));
         drawModel(mdl, F, { skin: tint, brow: mixc(HR, '#000000', 0.35), shirt: rgb(jersey), pants: rgb(PANTS), shoe: [0.2, 0.2, 0.25] }, o.alpha == null ? 1 : o.alpha);
-        ['L', 'R'].forEach((k) => { if (o.glove === k) mitt(hand[k], fig ? sb <= 0 : k === 'L'); if (o.ball === k) ballAt(hand[k]); });
+        ['L', 'R'].forEach((k) => { const hk = hand[k]; if (o.glove === k) mitt(hk, fig ? sb <= 0 : k === 'L'); if (o.ball === k) ballAt(hk); });
         if (o.bat) {
           const b = o.bat, at0 = fig ? [b.at[0], -b.at[1]] : [b.x, -(b.y + dy)];
           const k = Math.hypot(at0[0] - hand0.L[0], at0[1] - hand0.L[1]) < Math.hypot(at0[0] - hand0.R[0], at0[1] - hand0.R[1]) ? 'L' : 'R';
@@ -784,7 +785,8 @@ const G3 = (() => {
         // 달리는 선수: 지난 장면의 자리와 견주어 가는 쪽으로 몸을 돌린다
         const id = (e.team ? e.team.id : '') + ':' + (e.num || 0) + ':' + (e.head || ''), h = heads[id] || { x: e.x, y: e.y, yaw: null };
         const dx = e.x - h.x, dy = e.y - h.y;
-        if (dx * dx + dy * dy > 1e-6) { const fx = dx * c.right[0] + dy * c.right[1], fz = dx * c.back[0] + dy * c.back[1], want = Math.atan2(fx, fz); if (h.yaw == null) h.yaw = want; else { let df = want - h.yaw; df = Math.atan2(Math.sin(df), Math.cos(df)); h.yaw += df * 0.35; } }
+        if (e.dir) { h.yaw = Math.atan2(e.dir[0] * c.right[0] + e.dir[1] * c.right[1], e.dir[0] * c.back[0] + e.dir[1] * c.back[1]); }
+        else if (dx * dx + dy * dy > 1e-6) { const fx = dx * c.right[0] + dy * c.right[1], fz = dx * c.back[0] + dy * c.back[1], want = Math.atan2(fx, fz); if (h.yaw == null) h.yaw = want; else { let df = want - h.yaw; df = Math.atan2(Math.sin(df), Math.cos(df)); h.yaw += df * 0.35; } }
         h.x = e.x; h.y = e.y; heads[id] = h; seen[id] = 1; e.yaw = h.yaw;
       }
       R.figure({ X: mul(c.right, e.mir ? -u : u), Y: mul(c.up, u), Z: mul(c.back, u), O: [e.x, e.y, e.z || 0] }, e);
