@@ -716,7 +716,7 @@ const Game = (() => {
   function showSub(x, lead) {
     const tm = teamById(g.teams[x.t]);
     banner(x.kind === 'pit' && x.closer ? '마무리 투수' : SUB_NAME[x.kind], `${tm.nick} · ${x.out.name} → ${x.in.name}`, 2000);
-    talk('sub', { lead: !!lead, sub: { kind: x.kind, t: x.t, team: tm, out: x.out.name, in: x.in.name, mine: x.t === g.me, pc: x.pc || 0, slot: x.slot == null ? -1 : x.slot } });
+    talk('sub', { lead: !!lead, sub: { kind: x.kind, t: x.t, team: tm, out: x.out.name, in: x.in.name, mine: x.t === g.me, pc: x.pc || 0, slot: x.slot == null ? -1 : x.slot, closer: x.kind === 'pit' && !!x.closer } });
     S.wait = Math.max(S.wait || 0, 6500);
   }
   async function endPA() {
