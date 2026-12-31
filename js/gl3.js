@@ -132,7 +132,7 @@ const G3 = (() => {
   /* ---------- 사람 모델 ----------
      tools/model 에서 MakeHuman(MPFB) 으로 만든 가상 인물. 파일이 다 오기 전이나 못 읽었을 때는 도형으로 만든 몸을 그린다 */
   const MK = 52.5, MODEL_IDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'], MODEL_IMG = ['skin_a.jpg', 'skin_b.jpg', 'eye.png', 'brow.png', 'suit.jpg', 'shoe.jpg'];
-  const models = [], modelImg = {}, readyCbs = [], clips = {};
+  const models = [], modelImg = {}, readyCbs = [], clips = {}, heads = {};
   // 실제 사람의 동작 (CMU 동작 캡처를 tools/model/anim.py 로 바꾼 것). 뼈마다 회전(사원수)과 엉덩이 자리가 프레임마다 들어 있다
   const PARENT = { spine_01: 'pelvis', spine_02: 'spine_01', spine_03: 'spine_02', neck_01: 'spine_03', head: 'neck_01', clavicle_l: 'spine_03', upperarm_l: 'clavicle_l', lowerarm_l: 'upperarm_l', hand_l: 'lowerarm_l',
     clavicle_r: 'spine_03', upperarm_r: 'clavicle_r', lowerarm_r: 'upperarm_r', hand_r: 'lowerarm_r', thigh_l: 'pelvis', calf_l: 'thigh_l', foot_l: 'calf_l', ball_l: 'foot_l', thigh_r: 'pelvis', calf_r: 'thigh_r', foot_r: 'calf_r', ball_r: 'foot_r' };
@@ -145,6 +145,7 @@ const G3 = (() => {
   // 동작의 한 순간: 게임의 진행 정도를 실제 동작의 시간으로 옮긴다 (공을 놓는 때 · 맞히는 때를 서로 맞춘다)
   function clipTime(c, kind, u, tm) {
     const key = c.key / c.fps;
+    if (kind === 'run') { const cyc = (c.n - 1) / c.fps, v = u * 0.7 / (Math.PI * 2); return (v - Math.floor(v)) * cyc; }      // 달리기: 한 바퀴(두 걸음)를 되풀이한다
     if (kind === 'pitch') { const R = Art.RELEASE; return u <= R ? key - (R - u) / R * 2.1 : key + (u - R) / (1 - R) * 0.95; }
     if (u <= 0) return key - 0.3 - (0.55 + 0.55 * Math.sin((tm || 0) * 0.9));      // 기다릴 때: 실제 준비 자세의 작은 움직임을 천천히 오간다
     return u <= 0.6 ? key - (0.6 - u) / 0.6 * 0.3 : key + (u - 0.6) / 0.4 * 0.6;
@@ -445,7 +446,7 @@ const G3 = (() => {
         const ap = (R, v) => [R[0][0] * v[0] + R[1][0] * v[1] + R[2][0] * v[2], R[0][1] * v[0] + R[1][1] * v[1] + R[2][1] * v[2], R[0][2] * v[0] + R[1][2] * v[1] + R[2][2] * v[2]];
         const bi = mdl.bi, Jr = mdl.J, Jn = (nm) => Jr[bi[nm]];
         const setB = (nm, R, pos) => { const i0 = bi[nm] * 12, t = sub(pos, ap(R, Jn(nm))); for (let r = 0; r < 3; r++) { BM[i0 + r * 4] = R[0][r]; BM[i0 + r * 4 + 1] = R[1][r]; BM[i0 + r * 4 + 2] = R[2][r]; BM[i0 + r * 4 + 3] = t[r]; } };
-        const clip = fig && P.clip ? clips[P.clip[0]] : null;
+        const clip = P.clip && (fig || o.yaw != null) ? clips[P.clip[0]] : null, cyw = Math.cos(o.yaw || 0), syw = Math.sin(o.yaw || 0);
         const hand = {}, hand0 = {};
         let S3, UP, W3, Bf, Hc, hipRest = mixv(Jn('thigh_l'), Jn('thigh_r'), 0.5), hpos, Rh, yh = 0, sb = 0, dy = 0;
         if (clip) {
@@ -470,7 +471,7 @@ const G3 = (() => {
             if (q[a0] * x1 + q[a0 + 1] * y1 + q[a0 + 2] * z1 + q[a0 + 3] * w1 < 0) { x1 = -x1; y1 = -y1; z1 = -z1; w1 = -w1; }
             let x = q[a0] + (x1 - q[a0]) * fr, y = q[a0 + 1] + (y1 - q[a0 + 1]) * fr, z = q[a0 + 2] + (z1 - q[a0 + 2]) * fr, w0 = q[a0 + 3] + (w1 - q[a0 + 3]) * fr;
             const ln = Math.hypot(x, y, z, w0) || 1; x /= ln; y /= ln; z /= ln; w0 /= ln;
-            const Sb = Sm[nm]; Rb[nm] = [qrot(x, y, z, w0, Sb[0]), qrot(x, y, z, w0, Sb[1]), qrot(x, y, z, w0, Sb[2])];
+            const Sb = Sm[nm], ry = (v) => [v[0] * cyw + v[2] * syw, v[1], v[2] * cyw - v[0] * syw]; Rb[nm] = [ry(qrot(x, y, z, w0, Sb[0])), ry(qrot(x, y, z, w0, Sb[1])), ry(qrot(x, y, z, w0, Sb[2]))];
           });
           const pa = f0 * 3, pb = (f0 + 1) * 3, hh = hipRest[1];
           Hc = [(clip.p[pa] + (clip.p[pb] - clip.p[pa]) * fr) * hh, (clip.p[pa + 1] + (clip.p[pb + 1] - clip.p[pa + 1]) * fr) * hh, (clip.p[pa + 2] + (clip.p[pb + 2] - clip.p[pa + 2]) * fr) * hh];
@@ -776,10 +777,19 @@ const G3 = (() => {
     s.chars.forEach((e) => { const u = e.sc / e.k, wd = e.fig && e.pose.fL ? 16 + Math.abs(e.pose.fL[0] - e.pose.fR[0]) * 0.55 : 23; sh.push({ x: e.x + (e.fig ? (e.pose.fL[0] + e.pose.fR[0]) / 2 * u * (e.mir ? -1 : 1) : 0), y: e.y, z: e.z, rx: wd * u, ry: Math.max(wd * u * 0.32, 5 * u / Math.max(0.2, Math.sin(s.cam.tilt) + 0.22)), a: 0.26 * (e.alpha == null ? 1 : e.alpha) }); });
     (s.balls || []).forEach((b) => sh.push({ x: b.pos[0], y: b.pos[1], z: 0, rx: Math.max(2 / b.k0, 0.2), ry: Math.max(2 / b.k0, 0.2) * 0.6, a: 0.28 }));
     R.shadows(sh);
+    const seen = {};
     s.chars.forEach((e) => {
       const u = e.sc / e.k * (e.fig ? (e.pose.zoom || 1) : 1.08);
+      if (!e.fig && e.pose && e.pose.clip) {
+        // 달리는 선수: 지난 장면의 자리와 견주어 가는 쪽으로 몸을 돌린다
+        const id = (e.team ? e.team.id : '') + ':' + (e.num || 0) + ':' + (e.head || ''), h = heads[id] || { x: e.x, y: e.y, yaw: null };
+        const dx = e.x - h.x, dy = e.y - h.y;
+        if (dx * dx + dy * dy > 1e-6) { const fx = dx * c.right[0] + dy * c.right[1], fz = dx * c.back[0] + dy * c.back[1], want = Math.atan2(fx, fz); if (h.yaw == null) h.yaw = want; else { let df = want - h.yaw; df = Math.atan2(Math.sin(df), Math.cos(df)); h.yaw += df * 0.35; } }
+        h.x = e.x; h.y = e.y; heads[id] = h; seen[id] = 1; e.yaw = h.yaw;
+      }
       R.figure({ X: mul(c.right, e.mir ? -u : u), Y: mul(c.up, u), Z: mul(c.back, u), O: [e.x, e.y, e.z || 0] }, e);
     });
+    Object.keys(heads).forEach((k) => { if (!seen[k]) delete heads[k]; });
     (s.balls || []).forEach((b) => R.ball(b.pos, b.r / b.k));
   }
 

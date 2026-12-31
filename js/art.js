@@ -604,7 +604,7 @@ const Art = (() => {
   const STAND = { hL: [-20, -22], hR: [20, -22], fL: [-9, 0], fR: [9, 0], dy: 0, lean: 0 };
   function runPose(phase) {
     const s = Math.sin(phase), c = Math.cos(phase);
-    return { hL: [-19, -27 + s * 7], hR: [19, -27 - s * 7], fL: [-8, Math.min(0, -c * 7)], fR: [8, Math.min(0, c * 7)], dy: Math.abs(s) * -1.5, lean: 0 };
+    return { clip: ['run', phase], hL: [-19, -27 + s * 7], hR: [19, -27 - s * 7], fL: [-8, Math.min(0, -c * 7)], fR: [8, Math.min(0, c * 7)], dy: Math.abs(s) * -1.5, lean: 0 };
   }
   /* ---------- 카드 속 선수 ----------
      타자: 가슴이 보이는 쪽에서 본 준비 자세 (두 손은 뒤쪽 어깨, 방망이는 어깨 위로 45도, 앞팔은 가슴 앞을 가로지른다)
