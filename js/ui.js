@@ -35,7 +35,9 @@ const UI = (() => {
         const b = e.target.closest('[data-v]'); if (b && !b.disabled) close(b.dataset.v);
       };
       if (wire) wire($('.modal-box', m), close);
-      const first = $('button', m); if (first) first.focus();
+      // 첫 버튼에 초점을 주되, 창이 화면보다 길어도 맨 위(제목)부터 보이게 한다
+      const first = $('button', m); if (first) first.focus({ preventScroll: true });
+      m.scrollTop = 0;
     });
   }
   function drawBg() {
@@ -476,6 +478,7 @@ const UI = (() => {
       <div class="rost-head">
         <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="${tab === 'mine'}" data-tab="mine">내 선수 ${mine.length}명</button>
           <button type="button" role="tab" aria-selected="${tab === 'all'}" data-tab="all">전체 카드 ${mine.length} / ${ALL_CARDS.length}</button></div>
+        ${tab === 'mine' ? '<button type="button" class="btn small auto-btn" data-auto>자동 라인업</button>' : ''}
         <div class="viewsw" role="group" aria-label="보기 방식"><span>보기</span>
           <button type="button" aria-pressed="${!byGrade}" data-view="all">한꺼번에</button><button type="button" aria-pressed="${byGrade}" data-view="grade">등급별</button></div>
       </div>
@@ -507,7 +510,30 @@ const UI = (() => {
     }
     $$('[data-tab]', $('#roster')).forEach((b) => { b.onclick = () => { Sfx.click(); roster(b.dataset.tab); }; });
     $$('[data-view]', $('#roster')).forEach((b) => { b.onclick = () => { Sfx.click(); rosterView = b.dataset.view; roster(tab); }; });
+    $$('[data-auto]', $('#roster')).forEach((b) => { b.onclick = () => { Sfx.click(); autoLineup(tab); }; });
     body.onclick = (e) => { const c = e.target.closest('button.card'); if (c) { Sfx.click(); detail(c.dataset.id, tab); } };
+  }
+  // 자동 라인업: 가장 좋은 선수로 짠 라인업을 먼저 보여 주고, 좋다고 하면 바꾼다
+  async function autoLineup(tab) {
+    const best = Store.bestLineup();
+    if (best.lineup.length !== 9 || !best.starter) return toast('선수가 모자라서 자동으로 짤 수 없어요');
+    if (Store.lineupIsBest(best)) return toast('지금 라인업이 이미 가장 좋아요');
+    const row = (id, ord, names, was) => {
+      const p = Store.live(id);
+      return `<li><span class="ord">${ord}</span><b>${esc(p.name)}</b><em>${names.map((n, i) => `${n} ${p.s[i]}`).join(' · ')}</em>${was ? `<i class="tag${was === '새로' ? ' now' : ''}">${was}</i>` : ''}</li>`;
+    };
+    // 지금 자리와 견준 표시: 후보에서 올라오면 "새로", 타순만 바뀌면 "3번에서"
+    const was = (id, i) => { const j = st.lineup.indexOf(id); return j < 0 ? '새로' : j !== i ? `${j + 1}번에서` : ''; };
+    const out = st.lineup.filter((id) => !best.lineup.includes(id)).concat(best.starter !== st.starter && st.starter ? [st.starter] : []).map((id) => Store.live(id).name);
+    const v = await modal(`<p class="kicker">자동 라인업</p><h3>가장 좋은 선수로 짤까요?</h3>
+      <p class="inst">능력치 합이 높은 타자 9명과 투수 1명이에요. <b>1·2번</b>은 발 빠른 타자, <b>3·4·5번</b>은 힘 좋은 타자로 놓았어요.</p>
+      <ol class="pick-list sub-list auto-list">${best.lineup.map((id, i) => row(id, i + 1, BAT_STATS, was(id, i))).join('')}${row(best.starter, '투', PIT_STATS, best.starter !== st.starter ? '새로' : '')}</ol>
+      ${out.length ? `<p class="note">후보로 가는 선수: ${out.map(esc).join(', ')}</p>` : ''}
+      ${st.game ? '<p class="note">하던 경기에는 그때의 선수 그대로 나가요. 바꾼 내용은 다음 경기부터예요.</p>' : ''}
+      <div class="modal-actions"><button type="button" class="btn ghost" data-v="">취소</button><button type="button" class="btn" data-v="ok">이대로 정하기</button></div>`);
+    if (v !== 'ok') return;
+    if (Store.autoLineup()) toast('가장 좋은 선수로 라인업을 짰어요');
+    if (current === 'scr-roster') roster(tab);
   }
   function detail(id, tab) {
     const base = cardById(id), bat = base.kind === 'bat', names = bat ? BAT_STATS : PIT_STATS;

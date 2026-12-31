@@ -425,9 +425,38 @@ const Store = (() => {
     state.starter = id; save(true);
     return true;
   }
+  /* ----- 자동 라인업 -----
+     가진 선수 가운데 능력치 합(코인으로 올린 것 포함)이 높은 타자 9명과 투수 1명을 고른다 (합이 같으면 등급이 높은 쪽).
+     타순: 힘 좋은 세 명이 3·4·5번(가장 센 타자가 4번), 남은 타자 가운데 발 빠른 두 명이 1·2번, 나머지는 능력치 합 순서로 6~9번 */
+  function bestLineup() {
+    const sum = (p) => p.s[0] + p.s[1] + p.s[2];
+    const rank = (a, b) => sum(b) - sum(a) || GRADES[b.g].rank - GRADES[a.g].rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const by = (i) => (a, b) => b.s[i] - a.s[i] || rank(a, b);
+    const mine = Object.keys(state.owned).filter((id) => cardById(id)).map(live);
+    const bats = mine.filter((p) => p.kind === 'bat').sort(rank).slice(0, 9);
+    const pit = mine.filter((p) => p.kind === 'pit').sort(rank)[0];
+    const power = bats.slice().sort(by(0)).slice(0, 3);
+    const rest = bats.filter((p) => !power.includes(p));
+    const fast = rest.slice().sort(by(2)).slice(0, 2);
+    const tail = rest.filter((p) => !fast.includes(p)).sort(rank);
+    const order = [fast[0], fast[1], power[1], power[0], power[2], ...tail].filter(Boolean);
+    return { lineup: order.map((p) => p.id), starter: pit ? pit.id : state.starter };
+  }
+  // 지금 라인업이 자동 라인업과 같은지
+  function lineupIsBest(best) {
+    best = best || bestLineup();
+    return best.starter === state.starter && best.lineup.length === state.lineup.length && best.lineup.every((id, i) => id === state.lineup[i]);
+  }
+  // 자동 라인업으로 바꾼다 → 바꿨으면 true (타자가 9명이 안 되거나 이미 같으면 false)
+  function autoLineup() {
+    const best = bestLineup();
+    if (best.lineup.length !== 9 || !best.starter || lineupIsBest(best)) return false;
+    state.lineup = best.lineup; state.starter = best.starter; save(true);
+    return true;
+  }
 
   const api = {
-    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, giftBench, giftCoins, buyPack, setLineup, setStarter,
+    get state() { return state; }, load, save, reset, initCloud, live, upgrade, upgradeCost, grantPack, giftBench, giftCoins, buyPack, setLineup, setStarter, bestLineup, lineupIsBest, autoLineup,
     online, user: () => (online() ? Cloud.user() : null), ready: () => !online() || !!meta,
     signIn, signUp, signOut, attach, refresh, flush: pushNow, status, setNick, isAdmin, setCoins, COIN_MAX,
     checkGifts, pendingGifts, claimGift, adminFind, adminList, adminGifts, adminSend, adminRecall, GIFT_MAX,
