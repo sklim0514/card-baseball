@@ -976,7 +976,7 @@ const Game = (() => {
     const o = Art.batSide({ ld: S.ld, sw: swingProg(meBat() ? S.swing : S.cpuSwing, now), cy: pc ? -Field.zoneWorld(pc.zx, pc.zy)[2] / u : null, time: now / 1000 });
     ctx.save(); ctx.globalAlpha = alpha; ctx.translate(p.x, p.y); ctx.scale(side < 0 ? -sc : sc, sc);
     if (q3) {
-      q3.chars.push(Object.assign(o, { x: -side * bx, y: 0.2, z: 0, sc, k: p.k, fig: true, alpha, look: lookOf(bt), team: teamById(g.teams[g.half]), num: bt.no, mir: side < 0, outline: clamp(3.2 / sc, 0.9, 2) * 0.62 }));
+      q3.chars.push(Object.assign(o, { x: -side * bx, y: 0.2, z: 0, sc, k: p.k, fig: true, alpha, look: lookOf(bt), team: teamById(g.teams[g.half]), num: bt.no, name: bt.name, mir: side < 0, outline: clamp(3.2 / sc, 0.9, 2) * 0.62 }));
       const b = o.bat;      // 스윙 잔상은 이 캔버스에 그린다
       if (b.trail && b.trail.length > 1) {
         ctx.beginPath(); b.trail.forEach((q, i) => { if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
@@ -985,7 +985,7 @@ const Game = (() => {
       }
       ctx.restore(); return;
     }
-    Art.figure(ctx, Object.assign(o, { look: lookOf(bt), team: teamById(g.teams[g.half]), num: bt.no, mir: side < 0, lw: clamp(3.2 / sc, 0.9, 2) }));
+    Art.figure(ctx, Object.assign(o, { look: lookOf(bt), team: teamById(g.teams[g.half]), num: bt.no, name: bt.name, mir: side < 0, lw: clamp(3.2 / sc, 0.9, 2) }));
     ctx.restore();
   }
   function drawBallAt(pos, big) {
@@ -1019,20 +1019,20 @@ const Game = (() => {
       if (pos === '포수') { if (camU > 0.5) list.push({ x: f.x, y: f.y, look: lookOf(fldRos().batters.find((b) => b.pos === '포수') || pit), team: fT, pose: Art.READY, head: 'helmet', glove: 'R', alpha: (camU - 0.5) * 2 }); continue; }
       if (pos === '투수') {
         const tp = S.pitT0 > 0 ? clamp((now - S.pitT0) / WINDUP, 0, 1) : 0, left = pit.hand === 'L';
-        if (f.run) list.push({ x: f.x, y: f.y, z: 0.8 * (1 - camU), look: lookOf(pit), team: fT, num: pit.no, pose: Art.runPose(t * 14), glove: left ? 'L' : 'R' });
-        else list.push({ x: f.x, y: f.y, z: 0.8 * (1 - camU), fig: true, mir: left, boost: lerp(PIT_BOOST, 1, camU), look: lookOf(pit), team: fT, num: pit.no,
+        if (f.run) list.push({ x: f.x, y: f.y, z: 0.8 * (1 - camU), look: lookOf(pit), team: fT, num: pit.no, name: pit.name, pose: Art.runPose(t * 14), glove: left ? 'L' : 'R' });
+        else list.push({ x: f.x, y: f.y, z: 0.8 * (1 - camU), fig: true, mir: left, boost: lerp(PIT_BOOST, 1, camU), look: lookOf(pit), team: fT, num: pit.no, name: pit.name,
           pose: Art.pitchSide(tp), glove: 'L', ball: tp < Art.RELEASE && S.phase !== 'play' ? 'R' : null });   // 옆모습 세트 → 와인드업 → 투구 (왼손은 좌우 뒤집기)
         continue;
       }
       const pl = fldRos().batters.find((b) => b.pos === pos);
       const ac = act(pos);
-      if (ac && !(f.run && ac.kind === 'catch' && ac.d < -0.2)) list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, pose: Object.assign({}, Art.READY, { clip: ac.clip }), dir: ac.dir, glove: 'R' });
-      else list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, pose: f.run ? Art.runPose(t * 14 + f.x) : Art.READY, glove: 'R' });
+      if (ac && !(f.run && ac.kind === 'catch' && ac.d < -0.2)) list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, name: pl ? pl.name : '', pose: Object.assign({}, Art.READY, { clip: ac.clip }), dir: ac.dir, glove: 'R' });
+      else list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, name: pl ? pl.name : '', pose: f.run ? Art.runPose(t * 14 + f.x) : Art.READY, glove: 'R' });
     }
     // 주자
     const runner = (who, bpos, moving) => {
       const pl = batRos().batters[who], xy = Field.pathPos(bpos);
-      list.push({ x: xy[0], y: xy[1], look: lookOf(pl), team: bT, num: pl.no, head: 'helmet', flap: 1, pose: moving ? Art.runPose(t * 15 + who) : Art.STAND });
+      list.push({ x: xy[0], y: xy[1], look: lookOf(pl), team: bT, num: pl.no, name: pl.name, head: 'helmet', flap: 1, pose: moving ? Art.runPose(t * 15 + who) : Art.STAND });
     };
     if (S.play) {
       const te = (now - S.play.t0) / 1000, moved = new Set();

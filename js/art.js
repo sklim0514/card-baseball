@@ -6,7 +6,6 @@ const Art = (() => {
   const SKIN = ['#ffe2c6', '#f9cfa6', '#eab586', '#c98f62'];
   const HAIR = ['#1e1c24', '#3b2619', '#6d4428', '#dba63f', '#c8402f', '#3d72d8', '#e6e6ee'];
   const OUT = '#1a1728';
-  const PANTS = '#f3f1ea';
 
   const ell = (ctx, x, y, rx, ry, rot = 0) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2); };
   const fs = (ctx, fill, lw) => {
@@ -188,7 +187,7 @@ const Art = (() => {
   function chibi(ctx, o) {
     const L = o.look, T = o.team, lw = o.lw || 1.8;
     const P = Object.assign({ hL: [-21, -22], hR: [21, -22], fL: [-9, 0], fR: [9, 0], dy: 0, lean: 0 }, o.pose || {});
-    const skin = SKIN[L.skin], hair = HAIR[L.hc], jersey = T.c1, trim = T.c2;
+    const skin = SKIN[L.skin], hair = HAIR[L.hc], UF = Uniform.of(T), PANTS = UF.pants, jersey = UF.body, trim = UF.belt;
     const dy = P.dy, lx = P.lean, hx = lx, hy = -68 + dy;
     ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     if (o.shadow !== false) { ctx.fillStyle = 'rgba(0,0,0,.26)'; ell(ctx, 0, 1, 23, 5); ctx.fill(); }
@@ -217,7 +216,7 @@ const Art = (() => {
     ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(lx, ty + 10); ctx.lineTo(lx * 0.5, hipY - 1.4); ctx.stroke();
     if (o.num != null) {
-      ctx.fillStyle = T.c3; ctx.font = '900 8.5px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = UF.num; ctx.font = '900 8.5px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(String(o.num), lx * 0.7 + 7, ty + 17);
     }
     if (o.bat) drawBat(ctx, o.bat.x, o.bat.y + dy, o.bat.ang, o.bat.len || 62, lw);
@@ -413,7 +412,7 @@ const Art = (() => {
 
   function figure(ctx, o) {
     const L = o.look, T = o.team, lw = o.lw || 1.8, P = o.pose, HS = o.hs || HEAD;
-    const skin = SKIN[L.skin], jersey = T.c1, trim = T.c2;
+    const skin = SKIN[L.skin], UF = Uniform.of(T), PANTS = UF.pants, jersey = UF.body, trim = UF.belt;
     const H = P.hip, C = P.chest;
     const yb = rad(P.yb || 0), cb = Math.cos(yb), sb = Math.sin(yb), acb = Math.abs(cb), yh = rad(clamp(P.yh || 0, -80, 80));
     ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -432,7 +431,7 @@ const Art = (() => {
     const drawLeg = (g) => {
       limb2(ctx, g.a, g.kn, g.an, 9.6, PANTS, PANTS, lw);
       ctx.beginPath(); ctx.moveTo(lerp(g.kn[0], g.an[0], 0.45), lerp(g.kn[1], g.an[1], 0.45)); ctx.lineTo(g.an[0], g.an[1]);
-      ctx.lineCap = 'butt'; ctx.lineWidth = 9.6; ctx.strokeStyle = jersey; ctx.stroke(); ctx.lineCap = 'round';   // 양말
+      ctx.lineCap = 'butt'; ctx.lineWidth = 9.6; ctx.strokeStyle = UF.side || UF.belt; ctx.stroke(); ctx.lineCap = 'round';   // 양말
       ctx.save(); ctx.translate(g.f[0], g.f[1] - 3.2); ctx.rotate(P['t' + g.k] || 0);
       ell(ctx, sb * 3 + (1 - Math.abs(sb)) * g.s * 1.5, 0, lerp(6.8, 8.3, Math.abs(sb)), 4.2); fs(ctx, trim, lw); ctx.restore();
     };
@@ -454,18 +453,18 @@ const Art = (() => {
       ell(ctx, a[0], a[1], 4.6 + lw, 4.6 + lw); ctx.fillStyle = OUT; ctx.fill();
       ctx.lineCap = 'butt';
       seg(a, on(SLEEVE, lw * 0.9), 9.2 + lw * 2, OUT);
-      seg(a, on(SLEEVE), 9.2, jersey);
-      seg(on(SLEEVE - 0.17), on(SLEEVE), 9.2, trim);
+      seg(a, on(SLEEVE), 9.2, UF.sleeve);
+      seg(on(SLEEVE - 0.17), on(SLEEVE), 9.2, UF.cuff[0]);
       ctx.lineCap = 'round';
-      ell(ctx, a[0], a[1], 4.6, 4.6); ctx.fillStyle = jersey; ctx.fill();
-      ell(ctx, g.h[0], g.h[1], 4.7, 4.7); fs(ctx, o.mitts || skin, lw);
+      ell(ctx, a[0], a[1], 4.6, 4.6); ctx.fillStyle = UF.sleeve; ctx.fill();
+      ell(ctx, g.h[0], g.h[1], 4.7, 4.7); fs(ctx, o.mitts ? UF.mitts : skin, lw);
       if (o.glove === g.k) drawGlove(ctx, g.h[0], g.h[1], lw, sb <= 0);
       if (o.ball === g.k) drawBall(ctx, g.h[0], g.h[1] - 1, 3.7, lw * 0.8);
     });
 
     const text = (str, p, px, k) => {
       ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(Math.atan2(-ux, uy)); ctx.scale((o.mir ? -1 : 1) * k, 1);
-      ctx.fillStyle = T.c3; ctx.font = '900 ' + px + 'px "Arial Black", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = UF.num; ctx.font = '900 ' + px + 'px "Arial Black", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(str, 0, 0); ctx.restore();
     };
     const drawTorso = () => {
@@ -478,7 +477,7 @@ const Art = (() => {
       ctx.beginPath(); mv(at(H, -wH + 1, 0)); ln(at(H, wH - 1, 0)); ctx.lineCap = 'butt'; ctx.lineWidth = 3.2; ctx.strokeStyle = trim; ctx.stroke(); ctx.lineCap = 'round';
       if (cb > 0.25) {          // 앞: 단추 줄과 가슴 번호
         const a0 = at(C, sb * wS * 0.9, 9), a1 = at(H, sb * wH * 0.9, -1.6);
-        ctx.beginPath(); mv(a0); ln(a1); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.stroke();
+        ctx.beginPath(); mv(a0); ln(a1); ctx.lineWidth = 1; ctx.strokeStyle = UF.pipe; ctx.stroke();
         if (o.num != null && cb > 0.6) text(String(o.num), at(C, sb * wS * 0.9 + 6.5 * cb, 16.5), 8.5, cb);
       } else if (cb < -0.25) {  // 등 번호
         if (o.num != null) text(String(o.num), at(C, -sb * wS * 0.45, 14), 12.5, clamp(-cb * 1.15, 0.4, 1));
@@ -509,7 +508,7 @@ const Art = (() => {
     headYaw(ctx, L, T, yh, o.head || 'cap', lw / HS, o.mir);
     ctx.restore();
     drawBatNow('f');
-    arms.forEach((g) => { if (P['hf' + g.k] && g.lay !== 'f') { ell(ctx, g.h[0], g.h[1], 4.7, 4.7); fs(ctx, o.mitts || skin, lw); } });   // 방망이를 쥔 건너편 손
+    arms.forEach((g) => { if (P['hf' + g.k] && g.lay !== 'f') { ell(ctx, g.h[0], g.h[1], 4.7, 4.7); fs(ctx, o.mitts ? UF.mitts : skin, lw); } });   // 방망이를 쥔 건너편 손
     drawArms('f');
     ctx.restore();
   }

@@ -1,12 +1,12 @@
 // sw.js — 홈 화면 앱으로 깔았을 때 인터넷 없이도 실행되게, 게임 파일을 기기에 저장해 둔다
 'use strict';
 
-const CACHE = 'card-baseball-v31';
+const CACHE = 'card-baseball-v32';
 // 중계 목소리 묶음(voice/*.bin)은 크고 잘 바뀌지 않아서 따로 둔다. 게임을 새 판으로 바꿔도 다시 받지 않는다
 const VOICE = 'card-baseball-voice';
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/style.css',
-  'js/data.js', 'js/art.js', 'js/field.js', 'js/park3.js', 'js/gl3.js', 'js/config.js', 'js/cloud.js', 'js/stats.js', 'js/store.js', 'js/sound.js', 'js/cast.js', 'js/game.js', 'js/ui.js',
+  'js/data.js', 'js/art.js', 'js/field.js', 'js/park3.js', 'js/uniform.js', 'js/gl3.js', 'js/config.js', 'js/cloud.js', 'js/stats.js', 'js/store.js', 'js/sound.js', 'js/cast.js', 'js/game.js', 'js/ui.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

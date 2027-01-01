@@ -6,7 +6,7 @@
 
 const G3 = (() => {
   let pref = true, okGL = null;
-  const OUT = [0.102, 0.09, 0.157], PANTS = '#f3f1ea';
+  const OUT = [0.102, 0.09, 0.157];
   const colCache = {};
   const rgb = (c) => {
     if (Array.isArray(c)) return c;
@@ -155,6 +155,13 @@ const G3 = (() => {
   function parseModel(buf) {
     const dv = new DataView(buf), hl = dv.getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))), b0 = 4 + hl, n = h.n;
     const m = { n, pos: new Int16Array(buf, b0 + h.offs[0], n * 3), nor: new Int8Array(buf, b0 + h.offs[1], n * 4), uv: new Uint16Array(buf, b0 + h.offs[2], n * 2), jt: new Uint8Array(buf, b0 + h.offs[3], n * 4), wt: new Uint8Array(buf, b0 + h.offs[4], n * 4), idx: new Uint16Array(buf, b0 + h.offs[5], h.idx), gpu: new Map() };
+    // 방망이를 쥔 손: 손가락 쪽 점만 바뀐 자리로 갈아 끼운 몸을 하나 더 둔다
+    if (h.ng) {
+      const gi = new Uint16Array(buf, b0 + h.offs[6], h.ng), gp = new Int16Array(buf, b0 + h.offs[7], h.ng * 3), gn = new Int8Array(buf, b0 + h.offs[8], h.ng * 4);
+      m.posG = m.pos.slice(); m.norG = m.nor.slice();
+      for (let i = 0; i < h.ng; i++) { const k = gi[i]; for (let a = 0; a < 3; a++) { m.posG[k * 3 + a] = gp[i * 3 + a]; m.norG[k * 4 + a] = gn[i * 4 + a]; } }
+      m.grip = {}; ['l', 'r'].forEach((q) => { m.grip[q] = { c: h.grip[q].c.map((v) => v * MK), g: h.grip[q].g }; });
+    }
     m.bi = {}; h.bones.forEach((b, i) => { m.bi[b] = i; });
     m.J = h.heads.map((q) => [q[0] * MK, q[1] * MK, q[2] * MK]);
     m.cen = h.cen.map((c) => c * MK); m.ext = h.ext.map((c) => c * MK);
@@ -185,9 +192,11 @@ const G3 = (() => {
   const VS2 = `
     attribute vec3 aPos; attribute vec3 aNor; attribute vec2 aUV; attribute vec4 aJ; attribute vec4 aW;
     uniform mat4 uVP; uniform mat4 uM; uniform vec4 uB[66]; uniform vec3 uCen; uniform vec3 uExt;
-    varying vec3 vNor; varying vec2 vUV;
+    varying vec3 vNor; varying vec2 vUV; varying vec3 vArm; uniform vec3 uWr; uniform float uTuck; uniform vec3 uFa; uniform vec3 uSh; uniform vec3 uUa;
     void main() {
-      vec4 p = vec4(aPos * uExt + uCen, 1.0); vec4 n = vec4(aNor, 0.0); vec3 sp = vec3(0.0); vec3 sn = vec3(0.0);
+      vec4 p = vec4(aPos * uExt + uCen, 1.0);
+      if (uTuck > 0.5) { float k = smoothstep(0.335, 0.4, aUV.y); p.x *= 1.0 - 0.1 * k; p.z = mix(p.z, p.z * 0.84, k); }      // 윗옷 밑단을 바지 속으로 넣는다
+      vec4 n = vec4(aNor, 0.0); vec3 sp = vec3(0.0); vec3 sn = vec3(0.0);
       for (int k = 0; k < 4; k++) {
         float w = aW[k]; int i = int(aJ[k] + 0.5) * 3;
         sp += w * vec3(dot(uB[i], p), dot(uB[i + 1], p), dot(uB[i + 2], p));
@@ -195,17 +204,37 @@ const G3 = (() => {
       }
       gl_Position = uVP * (uM * vec4(sp, 1.0));
       vNor = mat3(uM) * sn; vUV = aUV;
+      vec3 q = vec3(abs(p.x), p.yz); vArm = vec3(q.x, dot(q - uWr, uFa), dot(q - uSh, uUa));      // 팔을 따라 손목에서 얼마나 떨어졌는가 (속옷 소매 · 타격 장갑)
     }`;
   const FS2 = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
     precision mediump float;
+    #endif
     uniform sampler2D uTex; uniform vec3 uTint; uniform vec3 uLight; uniform float uCut; uniform float uDither;
-    varying vec3 vNor; varying vec2 vUV;
+    uniform sampler2D uLbl; uniform float uText; uniform float uSkin; uniform vec4 uSlv; uniform vec4 uGlv;
+    varying vec3 vNor; varying vec2 vUV; varying vec3 vArm;
     void main() {
       vec4 t = texture2D(uTex, vUV);
       if (t.a < uCut) discard;
+      if (uSkin > 0.5 && vArm.z > -0.15 && vArm.z < 0.4 && vArm.x > 6.0) discard;      // 소매 속의 팔은 그리지 않는다 (천을 뚫고 나오지 않게)
       if (uDither < 0.999) { if (fract(dot(floor(gl_FragCoord.xy), vec2(0.7548777, 0.5698403))) >= uDither) discard; }
       float hl = dot(normalize(vNor), uLight) * 0.5 + 0.5;
-      gl_FragColor = vec4(t.rgb * uTint * (0.5 + 0.58 * hl * hl), 1.0);
+      vec3 col = t.rgb * uTint;
+      if (uText != 0.0) {      // 가슴 글자 · 등 이름과 번호 (uText 가 -1 이면 좌우를 뒤집어 그리는 선수라 글자를 다시 뒤집는다)
+        bool fr = vUV.x < 0.39; vec2 q = fr ? (vUV * 1024.0 - vec2(56.0, 110.0)) / vec2(260.0, 160.0) : (vUV * 1024.0 - vec2(435.0, 90.0)) / vec2(220.0, 190.0);
+        float in1 = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
+        if (uText < 0.0) q.x = 1.0 - q.x;
+        vec4 l = texture2D(uLbl, vec2(q.x, fr ? q.y * 0.5 : 0.5 + q.y * 0.5)) * in1;
+        col = col * (1.0 - l.a) + l.rgb * (0.55 + 0.45 * smoothstep(0.1, 0.9, max(t.r, max(t.g, t.b))));
+      }
+      if (vArm.x > 8.0) {
+        float cuff = 1.0 - 0.3 * smoothstep(0.0, 0.25, 0.3 - abs(vArm.y + 2.2));
+        if (uSlv.a > 0.0) col = mix(col, uSlv.rgb * (0.8 + 0.2 * t.g) * cuff, 1.0 - smoothstep(-2.3, -2.1, vArm.y));
+        if (uGlv.a > 0.0) col = mix(col, uGlv.rgb * (0.72 + 0.4 * t.g) * (1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.2, abs(vArm.y + 0.2)))), smoothstep(-1.5, -1.3, vArm.y));
+      }
+      gl_FragColor = vec4(col * (0.5 + 0.58 * hl * hl), 1.0);
     }`;
 
   /* ---------- 그리는 틀 하나 (캔버스 하나에 하나) ---------- */
@@ -232,7 +261,7 @@ const G3 = (() => {
       sphere: mesh(sphereMesh(16, 10)), lo: mesh(sphereMesh(10, 6)), dome: mesh(sphereMesh(18, 6, 0, 1.62)), helm: mesh(sphereMesh(18, 8, 0, 2.0)), rbox: mesh(rboxMesh(16, 8, 0.55)),
       cyl: mesh(latheMesh([[0, 1], [1, 1]], 10)), quad: mesh(quadMesh()), cube: mesh(cubeMesh()), taper: mesh(latheMesh([[0, 1], [0.3, 0.97], [1, 0.68]], 12)), calf: mesh(latheMesh([[0, 0.88], [0.22, 1], [0.55, 0.82], [1, 0.55]], 12)),
       torso: mesh(latheMesh([[0, 0.8], [0.12, 0.83], [0.36, 0.76], [0.6, 0.9], [0.8, 1], [0.92, 0.9], [0.985, 0.6], [1.03, 0.22]], 18)), disc: mesh(discMesh(20)),
-      bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 3.2], [-0.115, 3.2], [-0.1, 1.7], [0.42, 2.3], [0.7, 4.6], [0.93, 4.6], [0.99, 3.2], [1, 0.01]], 10)),
+      bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 2.5], [-0.125, 2.5], [-0.11, 1.25], [0.2, 1.4], [0.42, 1.95], [0.58, 2.8], [0.7, 3.4], [0.94, 3.5], [0.985, 2.9], [1, 0.01]], 14)),
       mound: mesh(latheMesh([[1, 0.01], [0.92, 0.42], [0.6, 0.8], [0, 1]], 24)),
     };
     const mM = new Float32Array(16), mN = new Float32Array(9), vp = new Float32Array(16);
@@ -262,7 +291,7 @@ const G3 = (() => {
       prog2 = gl.createProgram(); gl.attachShader(prog2, sh(gl.VERTEX_SHADER, VS2)); gl.attachShader(prog2, sh(gl.FRAGMENT_SHADER, FS2));
       ['aPos', 'aNor', 'aUV', 'aJ', 'aW'].forEach((k, i) => gl.bindAttribLocation(prog2, i, k));
       gl.linkProgram(prog2); if (!gl.getProgramParameter(prog2, gl.LINK_STATUS)) throw new Error('link');
-      U2 = {}; ['uVP', 'uM', 'uB', 'uCen', 'uExt', 'uTex', 'uTint', 'uLight', 'uCut', 'uDither'].forEach((k) => { U2[k] = gl.getUniformLocation(prog2, k); });
+      U2 = {}; ['uVP', 'uM', 'uB', 'uCen', 'uExt', 'uTex', 'uTint', 'uLight', 'uCut', 'uDither', 'uLbl', 'uText', 'uSlv', 'uGlv', 'uWr', 'uFa', 'uTuck', 'uSh', 'uUa', 'uSkin'].forEach((k) => { U2[k] = gl.getUniformLocation(prog2, k); });
     } catch (e) { prog2 = null; }
     const imgTexes = new Map();
     const imgTex = (im) => {
@@ -276,16 +305,16 @@ const G3 = (() => {
     };
     const BM = new Float32Array(66 * 4), mM2 = new Float32Array(16); mM2[15] = 1;
     // F: 그림 좌표 → 세계 좌표, c: { skin, brow, shirt, pants, shoe } 색(0~1), dith: 비치는 정도
-    function drawModel(m, F, c, dith) {
+    function drawModel(m, F, c, dith, grip) {
       let g = m.gpu.get(gl);
       if (!g) {
-        g = {}; [['pos', m.pos], ['nor', m.nor], ['uv', m.uv], ['jt', m.jt], ['wt', m.wt]].forEach(([k, a]) => { g[k] = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, g[k]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); });
+        g = {}; [['pos', m.pos], ['nor', m.nor], ['uv', m.uv], ['jt', m.jt], ['wt', m.wt]].concat(m.posG ? [['posG', m.posG], ['norG', m.norG]] : []).forEach(([k, a]) => { g[k] = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, g[k]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); });
         g.idx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.idx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
         m.gpu.set(gl, g);
       }
       gl.useProgram(prog2); gl.enableVertexAttribArray(3); gl.enableVertexAttribArray(4);
-      gl.bindBuffer(gl.ARRAY_BUFFER, g.pos); gl.vertexAttribPointer(0, 3, gl.SHORT, true, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, g.nor); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 4, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, grip && g.posG ? g.posG : g.pos); gl.vertexAttribPointer(0, 3, gl.SHORT, true, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, grip && g.norG ? g.norG : g.nor); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 4, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, g.uv); gl.vertexAttribPointer(2, 2, gl.UNSIGNED_SHORT, true, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, g.jt); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, g.wt); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, 0, 0);
@@ -294,9 +323,16 @@ const G3 = (() => {
       gl.uniformMatrix4fv(U2.uVP, false, vp); gl.uniformMatrix4fv(U2.uM, false, mM2); gl.uniform4fv(U2.uB, BM);
       gl.uniform3f(U2.uCen, m.cen[0], m.cen[1], m.cen[2]); gl.uniform3f(U2.uExt, m.ext[0], m.ext[1], m.ext[2]);
       gl.uniform3f(U2.uLight, cam.light[0], cam.light[1], cam.light[2]); gl.uniform1f(U2.uDither, dith); gl.uniform1i(U2.uTex, 0);
-      [['skin', m.skin, c.skin, 0], ['eye', 'eye', [1, 1, 1], 0], ['brow', 'brow', c.brow, 0.3], ['shirt', 'suit', c.shirt, 0], ['pants', 'suit', c.pants, 0], ['shoe', 'shoe', c.shoe, 0]].forEach(([pn, tn, col, cut]) => {
+      const Jw = m.J[m.bi.hand_l], fa = norm(sub(Jw, m.J[m.bi.lowerarm_l])), W1 = [1, 1, 1], uni = c.uni;
+      gl.uniform3f(U2.uWr, Jw[0], Jw[1], Jw[2]); gl.uniform3f(U2.uFa, fa[0], fa[1], fa[2]);
+      const Js = m.J[m.bi.upperarm_l], ua = sub(m.J[m.bi.lowerarm_l], Js), ul = dot(ua, ua); gl.uniform3f(U2.uSh, Js[0], Js[1], Js[2]); gl.uniform3f(U2.uUa, ua[0] / ul, ua[1] / ul, ua[2] / ul);
+      gl.uniform1i(U2.uLbl, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, c.label); gl.activeTexture(gl.TEXTURE0);
+      [['skin', m.skin, c.skin, 0], ['eye', 'eye', [1, 1, 1], 0], ['brow', 'brow', c.brow, 0.3], ['shirt', null, W1, 0], ['pants', null, W1, 0], ['shoe', 'shoe', c.shoe, 0]].forEach(([pn, tn, col, cut]) => {
         const q = m.part[pn]; if (!q) return;
-        gl.bindTexture(gl.TEXTURE_2D, imgTex(modelImg[tn])); gl.uniform3f(U2.uTint, col[0], col[1], col[2]); gl.uniform1f(U2.uCut, cut);
+        gl.bindTexture(gl.TEXTURE_2D, tn ? imgTex(modelImg[tn]) : uni);
+        gl.uniform1f(U2.uText, pn === 'shirt' ? c.text : 0); gl.uniform1f(U2.uTuck, pn === 'shirt' ? 1 : 0);
+        const sk = pn === 'skin'; gl.uniform1f(U2.uSkin, sk ? 1 : 0); gl.uniform4f(U2.uSlv, c.slv ? c.slv[0] : 0, c.slv ? c.slv[1] : 0, c.slv ? c.slv[2] : 0, sk && c.slv ? 1 : 0); gl.uniform4f(U2.uGlv, c.glv ? c.glv[0] : 0, c.glv ? c.glv[1] : 0, c.glv ? c.glv[2] : 0, sk && c.glv ? 1 : 0);
+        gl.uniform3f(U2.uTint, col[0], col[1], col[2]); gl.uniform1f(U2.uCut, cut);
         gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_SHORT, q.first * 2);
       });
       gl.disableVertexAttribArray(3); gl.disableVertexAttribArray(4); gl.useProgram(prog); bound = null;
@@ -342,6 +378,23 @@ const G3 = (() => {
       x.strokeStyle = '#8a3f3a'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(-6.2, 16.6); x.quadraticCurveTo(0, 16.6 + (m === 1 ? 2.4 : m === 2 ? -0.5 : 0.9), 6.2, 16.6); x.stroke();
       x.strokeStyle = 'rgba(70,35,25,.22)'; x.lineWidth = 1; x.beginPath(); x.moveTo(-3.4, 19.8); x.quadraticCurveTo(0, 20.8, 3.4, 19.8); x.stroke();
     });
+
+    // 유니폼 천 (팀마다 한 장)과 글자 (선수마다 한 장). 그리는 법은 uniform.js
+    const mipTex = (cv, pre) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !!pre); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    const unis = {}, labels = new Map();
+    const uniTex = (T) => unis[T.id] || (unis[T.id] = mipTex(Uniform.cloth(T, modelImg.suit)));
+    function labelTex(T, num, name) {
+      const key = T.id + '|' + num + '|' + (name || '') + '|' + Uniform.fontReady(); let t = labels.get(key);
+      if (t) { labels.delete(key); labels.set(key, t); return t; }
+      if (labels.size >= 40) { const k0 = labels.keys().next().value; gl.deleteTexture(labels.get(k0)); labels.delete(k0); }      // 오래 안 쓴 것부터 버린다
+      t = mipTex(Uniform.label(T, num, name), true); labels.set(key, t); return t;
+    }
 
     /* 카메라 */
     const cam = { right: [1, 0, 0], up: [0, 0, 1], back: [0, -1, 0], light: [0, 0, 1], W: 1, H: 1 };
@@ -389,7 +442,7 @@ const G3 = (() => {
         parts.push([M.cyl, rgb(col), w(mul(x, r)), w(mul(y, r2 || r)), w(d), p(a)]);
       };
       const decal = (c, ax, ay, t, col) => decals.push([M.quad, col || [1, 1, 1], w(ax), w(ay), w(norm(cross(ax, ay))), p(c), { mode: 2, tex: t, unlit: true }]);
-      const L = o.look, T = o.team, SK = Art.SKIN[L.skin], HR = Art.HAIR[L.hc], jersey = T.c1, trim = T.c2, mirS = o.mir ? -1 : 1;
+      const L = o.look, T = o.team, SK = Art.SKIN[L.skin], HR = Art.HAIR[L.hc], UF = Uniform.of(T), jersey = UF.body, trim = UF.cap, brim = UF.brim, mirS = o.mir ? -1 : 1;
 
       // 머리: c 중심, HS 크기, th 고개 돌림(라디안, + 오른쪽), tilt 기울기
       const head = (c, HS, th, tilt, kind, bare) => {
@@ -397,20 +450,20 @@ const G3 = (() => {
         const HX = mul(rot([Math.cos(th), 0, -Math.sin(th)]), HS * 0.76), HY = mul(rot([0, 1, 0]), HS), HZ = mul(rot([Math.sin(th), 0, Math.cos(th)]), HS * 0.92);
         const hp = (x, y, z) => [c[0] + HX[0] * x + HY[0] * y + HZ[0] * z, c[1] + HX[1] * x + HY[1] * y + HZ[1] * z, c[2] + HX[2] * x + HY[2] * y + HZ[2] * z];
         const he = (x, y, z, rx, ry, rz, col, m, f) => ell(hp(x, y, z), mul(HX, rx), mul(HY, ry), mul(HZ, rz), col, m, f);
-        const helmet = kind === 'helmet', bald = L.hair === 5, hair = bald ? mixc(HR, SK, 0.55) : HR;
+        const helmet = kind === 'helmet', bald = L.hair === 5, hair = bald ? mixc(HR, SK, 0.55) : bare ? mixc(HR, '#17110e', 0.55) : HR;
         if (!bare) {
           he(0, 0, 0, 28, 25.5, 26, SK, M.sphere, { mode: 1, tex: faceTex(L) });
           he(-27.6, -4, 0, 3.2, 5.6, 3.4, SK, M.lo); he(27.6, -4, 0, 3.2, 5.6, 3.4, SK, M.lo);
           he(0, -7.5, 24.6, 3.6, 5.6, 4.6, SK, M.lo); he(0, -19, 8, 15, 8.5, 15, SK, M.lo);      // 코 · 턱
         }
         // 머리카락
-        if (!(bare && bald)) he(0, 5.5, -4.5, bald ? 28.3 : 29, 23.5, 25.6, hair);
+        if (!(bare && bald)) { const in1 = helmet || bare; he(0, in1 ? 1.5 : 5.5, in1 ? -2.5 : -4.5, in1 ? 26.4 : bald ? 28.3 : 29, in1 ? 21.5 : 23.5, in1 ? 24.4 : 25.6, hair); }      // 모자 속의 머리카락은 모자보다 작게
         if (!bald) {
           if (!bare) [-1, 1].forEach((s) => {
             if (L.hair === 4) he(s * 26, -7, 5, 4.2, 15, 6.5, hair, M.lo); else he(s * 25.6, 0.5, 8, 3.6, 9, 6, hair, M.lo);
             if (L.hair === 1) { he(s * 31, 3, -4, 7, 3.6, 4, hair, M.lo); he(s * 30, -5, -7, 6.5, 3.4, 4, hair, M.lo); }
           });
-          if (L.hair === 4) he(0, -15, -9, 31, 24, 15, hair);
+          if (L.hair === 4) { if (bare) he(0, -13, -14, 23, 19, 11, hair); else he(0, -15, -9, 31, 24, 15, hair); }
           if (L.hair === 3) { he(30, 4, -14, 11, 10, 9, hair, M.lo); he(37, -9, -15, 7.5, 15, 7, hair, M.lo); }
           if (L.hair === 1 && !bare) { he(0, 2, -27, 8, 5, 5, hair, M.lo); he(-12, -6, -25, 7, 4, 5, hair, M.lo); he(12, -6, -25, 7, 4, 5, hair, M.lo); }
           if (L.hair === 2 && !bare) he(0, 0.5, 23.2, 23, 5.2, 4.2, hair, M.lo);
@@ -421,10 +474,10 @@ const G3 = (() => {
         const DY = add(mul(HY, ck), mul(HZ, sk)), DZ = add(mul(HY, -sk), mul(HZ, ck));
         const dp = (x, y, z) => add(hp(0, cy0, 0), add(mul(HX, x), add(mul(DY, y), mul(DZ, z))));
         ell(dp(0, 0, -0.6), mul(HX, rw), mul(DY, helmet ? 29.6 : 27.2), mul(DZ, rw), trim, helmet ? M.helm : M.dome);
-        if (helmet) { ell(dp(0, -11.4, 25.5), mul(HX, 21), mul(DY, 1.9), mul(DZ, 9), trim); he(-27.6, -3, 0, 4.6, 10.6, 9, trim, M.lo); he(27.6, -3, 0, 4.6, 10.6, 9, trim, M.lo); }
-        else { ell(dp(0, 0.6, 27.5), mul(HX, 24.5), mul(DY, 2), mul(DZ, 15), jersey); ell(dp(0, 27.4, -0.6), mul(HX, 2.3), mul(DY, 1.5), mul(DZ, 2.3), jersey, M.lo); }
+        if (helmet) { ell(dp(0, -11.4, 25.5), mul(HX, 21), mul(DY, 1.9), mul(DZ, 9), trim); [-1, 1].forEach((q) => he(q * 27.8, -4, -1, 7.4, 12.4, 11, trim)); }
+        else { ell(dp(0, 0.6, 27.5), mul(HX, 24.5), mul(DY, 2), mul(DZ, 15), brim); ell(dp(0, 27.4, -0.6), mul(HX, 2.3), mul(DY, 1.5), mul(DZ, 2.3), brim, M.lo); }
         const la = 0.6;
-        decal(dp(0, 27.6 * Math.sin(la), (rw + 0.6) * Math.cos(la) - 0.6), mul(HX, 7.2 * mirS), add(mul(DY, 7.2 * Math.cos(la)), mul(DZ, -7.2 * Math.sin(la))), textTex(T.cap, T.c3));
+        decal(dp(0, 27.6 * Math.sin(la), (rw + 0.6) * Math.cos(la) - 0.6), mul(HX, 7.2 * mirS), add(mul(DY, 7.2 * Math.cos(la)), mul(DZ, -7.2 * Math.sin(la))), textTex(T.cap, UF.logo));
       };
       const mitt = (h, flip) => { ell(add(h, [0, 1.2, 1]), [4.6, 0, 0], [0, 5.8, 0], [0, 0, 3.4], '#a8632b', M.lo); ell(add(h, [flip ? -1.2 : 1.2, 3, 3.2]), [0.6, 0, 0], [0, 3, 0], [0, 0, 0.6], '#6e3d16', M.lo); };
       const ballAt = (h) => sph(add(h, [0, 0.6, 2.4]), 2.1, '#ffffff');
@@ -450,7 +503,7 @@ const G3 = (() => {
         const bi = mdl.bi, Jr = mdl.J, Jn = (nm) => Jr[bi[nm]];
         const setB = (nm, R, pos) => { const i0 = bi[nm] * 12, t = sub(pos, ap(R, Jn(nm))); for (let r = 0; r < 3; r++) { BM[i0 + r * 4] = R[0][r]; BM[i0 + r * 4 + 1] = R[1][r]; BM[i0 + r * 4 + 2] = R[2][r]; BM[i0 + r * 4 + 3] = t[r]; } };
         const clip = P.clip && (fig || o.yaw != null) ? clips[P.clip[0]] : null, cyw = Math.cos(o.yaw || 0), syw = Math.sin(o.yaw || 0);
-        const hand = {}, hand0 = {};
+        const hand = {}, hand0 = {}, arm = {};
         let S3, UP, W3, Bf, Hc, hipRest = mixv(Jn('thigh_l'), Jn('thigh_r'), 0.5), hpos, Rh, yh = 0, sb = 0, dy = 0;
         if (clip) {
           // 실제 사람 동작: 프레임 사이를 이어 뼈마다 회전을 얻고, 엉덩이에서부터 차례로 자리를 정한다
@@ -482,7 +535,7 @@ const G3 = (() => {
           clip.bones.forEach((nm) => { if (nm !== 'pelvis') Pb[nm] = add(Pb[PARENT[nm]], ap(Rb[PARENT[nm]], sub(Jn(nm), Jn(PARENT[nm])))); });
           clip.bones.forEach((nm) => setB(nm, Rb[nm], Pb[nm]));
           const Rc = Rb.spine_03; S3 = Rc[0]; UP = Rc[1]; W3 = Rc[2]; Bf = Rc; hpos = Pb.head; Rh = Rb.head; sb = -S3[2];
-          [['L', '_l'], ['R', '_r']].forEach(([k, sf]) => { hand[k] = add(Pb['hand' + sf], mul(norm(sub(Pb['hand' + sf], Pb['lowerarm' + sf])), 3.4)); hand0[k] = [P['h' + k][0], -P['h' + k][1]]; });
+          [['L', '_l'], ['R', '_r']].forEach(([k, sf]) => { hand[k] = add(Pb['hand' + sf], mul(norm(sub(Pb['hand' + sf], Pb['lowerarm' + sf])), 3.4)); hand0[k] = [P['h' + k][0], -P['h' + k][1]]; arm[k] = { S: Pb['upperarm' + sf], E: Pb['lowerarm' + sf], Ru: Rb['upperarm' + sf], Rl: Rb['lowerarm' + sf] }; });
           yh = Math.atan2(Rh[2][0], Rh[2][2]);
           // 등번호가 붙는 틀: 가슴 뼈의 자리와 방향
           Hc = sub(Pb.spine_03, ap(Rc, sub(Jn('spine_03'), hipRest)));
@@ -531,27 +584,46 @@ const G3 = (() => {
           const r = ik3(sj, [sj[0] + ox, sj[1] + oy, hz[k]], len(rU), len(rL), hint);
           const Ru = comp(swing(norm(ap(Bf, rU)), norm(sub(r.j, sj))), Bf); setB('upperarm' + sf, Ru, sj);
           const Rl = comp(swing(norm(ap(Ru, rL)), norm(sub(r.e, r.j))), Ru); setB('lowerarm' + sf, Rl, r.j); setB('hand' + sf, Rl, r.e);
-          hand[k] = add(r.e, mul(norm(sub(r.e, r.j)), 3.4));
+          hand[k] = add(r.e, mul(norm(sub(r.e, r.j)), 3.4)); arm[k] = { S: sj, E: r.j, Ru, Rl };
         });
         }
         const SKc = rgb(SK), tint = [0, 1, 2].map((q) => Math.min(1.3, 1 + (SKc[q] / [0.9, 0.72, 0.62][q] - 1) * 0.6));
-        drawModel(mdl, F, { skin: tint, brow: mixc(HR, '#000000', 0.35), shirt: rgb(jersey), pants: rgb(PANTS), shoe: [0.2, 0.2, 0.25] }, o.alpha == null ? 1 : o.alpha);
-        ['L', 'R'].forEach((k) => { const hk = hand[k]; if (o.glove === k) mitt(hk, fig ? sb <= 0 : k === 'L'); if (o.ball === k) ballAt(hk); });
         if (o.bat) {
-          const b = o.bat, at0 = fig ? [b.at[0], -b.at[1]] : [b.x, -(b.y + dy)];
-          const k = Math.hypot(at0[0] - hand0.L[0], at0[1] - hand0.L[1]) < Math.hypot(at0[0] - hand0.R[0], at0[1] - hand0.R[1]) ? 'L' : 'R';
-          let at = [hand[k][0] + (at0[0] - hand0[k][0]) * 0.6, hand[k][1] + (at0[1] - hand0[k][1]) * 0.6, Math.max(hand.L[2], hand.R[2]) + (fig ? 0 : 1.5)];
+          const b = o.bat;
           let dir, bl;
-          if (clip) { dir = norm(b.d3); at = sub(mixv(hand.L, hand.R, 0.5), mul(dir, 5)); bl = Art.BAT_LEN; }      // 실제 동작: 방망이는 두 손 사이에 놓는다 (동작 자료에 방망이는 없다)
-          else if (fig) { dir = b.d3 ? b.d3 : [b.v[0], -b.v[1], 0]; bl = b.d3 ? Art.BAT_LEN : Math.max(12, Math.hypot(b.v[0], b.v[1])); } else { dir = [Math.cos(b.ang), -Math.sin(b.ang), 0]; bl = (b.len || 62) * 0.8; }
-          const z = norm(dir), hh = Math.abs(z[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(hh, z)), y = cross(z, x);
+          if (fig) { dir = norm(b.d3 ? b.d3 : [b.v[0], -b.v[1], 0]); bl = b.d3 || clip ? Art.BAT_LEN : Math.max(12, Math.hypot(b.v[0], b.v[1])); } else { dir = [Math.cos(b.ang), -Math.sin(b.ang), 0]; bl = (b.len || 62) * 0.8; }
+          // 두 손으로 쥐기: 아래 손(왼손)과 위 손(오른손)을 방망이 손잡이에 나란히 붙이고, 손목 · 팔꿈치를 거기에 맞춘다
+          const GAP = 2.3, grip = mdl.grip; let mid = mixv(hand.L, hand.R, 0.5);
+          if (grip) {
+            const perp = (v) => sub(v, mul(dir, dot(v, dir))), got = {};
+            for (let it = 0; it < 4; it++) {
+              let off1 = [0, 0, 0];
+              ['L', 'R'].forEach((k) => {
+                const sf = k === 'L' ? '_l' : '_r', A = arm[k], q = grip[k === 'L' ? 'l' : 'r'], jh = Jn('hand' + sf), C = add(mid, mul(dir, k === 'L' ? -GAP : GAP));
+                const rc = sub(q.c, jh), g0 = norm(q.g), a0 = norm(sub(rc, mul(g0, dot(rc, g0)))), n0 = cross(g0, a0), E = got[k] ? got[k].E : A.E;
+                let t = perp(norm(sub(C, E))); if (len(t) < 0.15) t = perp(norm(sub(C, A.S))); t = norm(t); const n1 = cross(dir, t);
+                const col = (i) => add(add(mul(dir, g0[i]), mul(t, a0[i])), mul(n1, n0[i])), Rg = [col(0), col(1), col(2)], want = sub(C, ap(Rg, rc));
+                const r = ik3(A.S, want, len(sub(Jn('lowerarm' + sf), Jn('upperarm' + sf))), len(sub(jh, Jn('lowerarm' + sf))), sub(A.E, A.S));
+                got[k] = { E: r.j, W: r.e, Rg }; off1 = add(off1, mul(sub(r.e, want), 0.5));
+              });
+              if (len(off1) < 0.02) break; mid = add(mid, off1);
+            }
+            ['L', 'R'].forEach((k) => {
+              const sf = k === 'L' ? '_l' : '_r', A = arm[k], q = got[k], rU = sub(Jn('lowerarm' + sf), Jn('upperarm' + sf)), rL = sub(Jn('hand' + sf), Jn('lowerarm' + sf)), f = norm(sub(q.W, q.E));
+              const Ru = comp(swing(norm(ap(A.Ru, rU)), norm(sub(q.E, A.S))), A.Ru); let Rl = comp(swing(norm(ap(A.Rl, rL)), f), A.Rl);
+              // 손목의 비틀림은 절반을 아래팔이 나눠 갖는다
+              const q0 = norm(cross(rL, [0, 0, 1])), flat = (v) => norm(sub(v, mul(f, dot(v, f)))), v0 = flat(ap(Rl, q0)), v1 = flat(ap(q.Rg, q0)), an = Math.atan2(dot(cross(v0, v1), f), dot(v0, v1)) * 0.5, ca = Math.cos(an), sa = Math.sin(an);
+              Rl = comp((v) => add(add(mul(v, ca), mul(cross(f, v), sa)), mul(f, dot(f, v) * (1 - ca))), Rl);
+              setB('upperarm' + sf, Ru, A.S); setB('lowerarm' + sf, Rl, q.E); setB('hand' + sf, q.Rg, q.W);
+            });
+          }
+          const at = add(mid, mul(dir, -GAP - 2.9 + 0.15 * bl * 0.94)), z = dir, hh = Math.abs(z[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(hh, z)), y = cross(z, x);
           parts.push([M.bat, rgb(b.col || '#e9c27d'), w(mul(x, 0.6)), w(mul(y, 0.6)), w(mul(z, bl * 0.94)), p(at)]);
+          parts.push([M.cyl, rgb('#23242b'), w(mul(x, 0.9)), w(mul(y, 0.9)), w(mul(z, 10.5)), p(add(mid, mul(dir, -GAP - 1.9)))]);      // 손잡이 테이프
         }
-        if (o.num != null) {
-          const tx = textTex(String(o.num), T.c3), sg = fig ? 1 : -1, cz = mdl.chest, tp = (v) => add(Hc, ap(Bf, sub(v, hipRest)));      // (동작을 쓸 때 Hc · Bf 는 가슴 뼈 기준)
-          decal(tp([4.4 * sg, cz[0] - 7.5, cz[1] + 0.35]), mul(S3, 3.2 * mirS), mul(UP, 3.2), tx);
-          decal(tp([0, cz[0] - 10, cz[2] - 0.35]), mul(S3, -5.4 * mirS), mul(UP, 5.4), tx);
-        }
+        const long = UF.under && (((o.num || 0) * 7 + (L.skin || 0) * 3 + (L.hair || 0)) % 5) < 3;      // 속옷(언더셔츠)을 길게 입은 선수
+        drawModel(mdl, F, { skin: tint, brow: mixc(HR, '#000000', 0.35), uni: uniTex(T), label: labelTex(T, o.num, o.name), text: mirS, slv: long ? rgb(UF.under) : null, glv: o.mitts ? rgb(UF.mitts) : null, shoe: rgb(UF.shoe) }, o.alpha == null ? 1 : o.alpha, !!o.bat);
+        ['L', 'R'].forEach((k) => { const hk = hand[k]; if (o.glove === k) mitt(hk, fig ? sb <= 0 : k === 'L'); if (o.ball === k) ballAt(hk); });
         head(add(hpos, ap(Rh, sub(mdl.headC, Jn('head')))), mdl.headR[1] / 24.6, yh, fig ? P.tilt : 0, o.head || 'cap', true);
       } else
       /* 사람 비율의 몸 (키 92칸, 머리 약 1/6.5). art.js 의 자세(골반 · 가슴 · 손 · 발 자리)를 긴 팔다리에 맞게 옮겨 쓴다 */
@@ -564,7 +636,7 @@ const G3 = (() => {
           let pp = sub(hint, mul(dir, dot(hint, dir))); if (len(pp) < 0.001) pp = [0, 0, 1]; pp = norm(pp);
           return { j: add(a, add(mul(dir, x), mul(pp, h))), e: add(a, mul(dir, L)) };
         };
-        const SHOE = '#1d1f27', dy = fig ? 0 : P.dy, lx = fig ? 0 : P.lean;
+        const PANTS = UF.pants, SHOE = '#1d1f27', dy = fig ? 0 : P.dy, lx = fig ? 0 : P.lean;
         const hip0 = fig ? [P.hip[0], -P.hip[1]] : [lx * 0.5, 17 - dy], ch0 = fig ? [P.chest[0], -P.chest[1]] : [lx, 36 - dy];
         let ux = ch0[0] - hip0[0], uy = ch0[1] - hip0[1]; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
         const UP = [ux, uy, 0], N3 = [uy, -ux, 0], yb = fig ? (P.yb || 0) * Math.PI / 180 : 0, cb = Math.cos(yb), sb = Math.sin(yb);
@@ -592,7 +664,7 @@ const G3 = (() => {
         ell(add(H, mul(UP, -0.5)), mul(S3, 10), mul(UP, 1.2), mul(W3, 5.75), SHOE);
         tubeM(M.cyl, add(C, mul(UP, 0.5)), add(HD, mul(UP, -2)), 2.9, SK);
         if (o.num != null) {
-          const tx = textTex(String(o.num), T.c3), sg = fig ? 1 : -1;
+          const tx = textTex(String(o.num), UF.num), sg = fig ? 1 : -1;
           decal(add(C, add(mul(S3, 4.6 * sg), add(mul(UP, -7.5), mul(W3, 6.6)))), mul(S3, 3.4 * mirS * (fig ? 1 : 1)), mul(UP, 3.4), tx);
           decal(add(C, add(mul(UP, -10), mul(W3, -6.75))), mul(S3, -5.6 * mirS), mul(UP, 5.6), tx);
         }
@@ -830,7 +902,7 @@ const G3 = (() => {
     R.begin(w, h, 0, R.canvas.height - h, w, h);
     R.setOrtho(ox, oy, sc);
     const a = yaw || 0, ca = Math.cos(a), sa = Math.sin(a), m = left ? -1 : 1;
-    R.figure({ X: [ca * m, 0, -sa * m], Y: [0, 1, 0], Z: [sa, 0, ca], O: [0, 0, 0] }, Object.assign({ fig: true, look: lookOf(card), team, num: card.no, hs: 0.9, mir: left, outline: 1.6 }, spec));
+    R.figure({ X: [ca * m, 0, -sa * m], Y: [0, 1, 0], Z: [sa, 0, ca], O: [0, 0, 0] }, Object.assign({ fig: true, look: lookOf(card), team, num: card.no, name: card.name, hs: 0.9, mir: left, outline: 1.6 }, spec));
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
     // 발밑 그림자
     ctx.fillStyle = 'rgba(0,0,0,.26)'; ctx.beginPath(); ctx.ellipse(ox, oy + 1.5 * sc, 30 * sc, 5 * sc, 0, 0, 6.3); ctx.fill();
