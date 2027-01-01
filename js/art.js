@@ -600,6 +600,8 @@ const Art = (() => {
 
   /* ---------- 앞모습 포즈 ---------- */
   const READY = { hL: [-22, -21], hR: [22, -21], fL: [-13, 0], fR: [13, 0], dy: 3, lean: 0 };
+  // 땅볼을 줍는 자세 (k: 0 서 있음 → 1 허리를 깊이 숙이고 글러브를 땅에 댄다)
+  const scoopPose = (k) => ({ hL: [lerp(-22, -6, k), lerp(-21, -7, k)], hR: [lerp(22, 6, k), lerp(-21, -7, k)], fL: [lerp(-13, -16, k), 0], fR: [lerp(13, 16, k), 0], dy: 3 + 7 * k, lean: 0, bend: k });
   const STAND = { hL: [-20, -22], hR: [20, -22], fL: [-9, 0], fR: [9, 0], dy: 0, lean: 0 };
   function runPose(phase) {
     const s = Math.sin(phase), c = Math.cos(phase);
@@ -661,5 +663,5 @@ const Art = (() => {
     ctx.restore();
   }
 
-  return { chibi, figure, pitchSide, batSide, runPose, cardFigure, cardArt, drawBall, READY, STAND, RELEASE, BAT_LEN, kf, ik, SKIN, HAIR, face: drawFace };
+  return { chibi, figure, pitchSide, batSide, runPose, cardFigure, cardArt, drawBall, READY, scoopPose, STAND, RELEASE, BAT_LEN, kf, ik, SKIN, HAIR, face: drawFace };
 })();

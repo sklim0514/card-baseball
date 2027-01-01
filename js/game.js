@@ -603,10 +603,15 @@ const Game = (() => {
 
   // 타구 연출 대본
   function buildPlay(res, now, at) {
-    const A = 1.45, P = { t0: now, res, segs: [], fm: [], rm: [], end: 0, done: false, hrAt: -1 };
+    const A = 1.45, P = { t0: now, res, segs: [], fm: [], rm: [], acts: [], holds: [], end: 0, done: false, hrAt: -1 };
     const seg = (t0, t1, a, b, arc = 0, bounce = 0) => P.segs.push({ t0, t1, a, b, arc, bounce });
     const fmove = (pos, to, t0, t1) => { const f = S.fielders[pos]; if (f) P.fm.push({ pos, from: [f.x, f.y], to, t0, t1 }); };
-    const home0 = {}; for (const pos in S.fielders) home0[pos] = [S.fielders[pos].x, S.fielders[pos].y];
+    const last = () => P.segs[P.segs.length - 1];
+    // 잡기: 마지막 공 구간이 이 수비수의 글러브에서 끝나고, 던질 때까지 공은 글러브 속에 있다. low: 땅에서 줍는다
+    const take = (pos, t, low) => { const sg = last(); sg.to = pos; P.acts.push({ pos, kind: low ? 'scoop' : 'catch', t, dir: [sg.a[0] - sg.b[0], sg.a[1] - sg.b[1]] }); P.holds.push({ pos, t0: t, t1: Infinity }); };
+    // 던지기: 잡은 뒤에야 던지는 동작을 시작하고, 공은 던지는 손에서 떠난다
+    const toss = (t0, t1, a, b, arc) => { const h = P.holds[P.holds.length - 1]; h.t1 = t0; seg(t0, t1, a, b, arc); last().from = h.pos; P.acts.push({ pos: h.pos, kind: 'throw', t: t0, pre: clamp(t0 - h.t0 - 0.06, 0.1, 0.45), dir: [b[0] - a[0], b[1] - a[1]] }); };
+    const base2 = (res.bb.spray < 0 && res.fielder !== '2루수') || res.fielder === '유격수' ? '2루수' : '유격수';      // 2루를 맡는 수비수 (공을 잡은 수비수가 아닌 쪽)
     const start = [at[0], 1, at[2]], L = res.land, B1 = [63.64, 63.64], B2 = [0, 127.28];
     if (res.kind !== 'ground') {
       const T = clamp(res.hang / A, 0.7, 3.3);
@@ -614,8 +619,8 @@ const Game = (() => {
         seg(0, T, start, [L[0], L[1], 26], res.hmax); P.hrAt = T * 0.82; P.end = T + 0.3;
         fmove(res.bb.spray < -15 ? '좌익수' : res.bb.spray > 15 ? '우익수' : '중견수', [L[0] * 0.86, L[1] * 0.86], 0.15, T);
       } else if (res.caught) {
-        seg(0, T, start, [L[0], L[1], 4.5], res.hmax); fmove(res.fielder, L, 0.12, T * 0.96); P.end = T + 0.35;
-        if (res.sac) { seg(T + 0.3, T + 1.25, [L[0], L[1], 5], [0, 4, 3], 16); P.end = T + 1.4; }
+        seg(0, T, start, [L[0], L[1], 4.5], res.hmax); fmove(res.fielder, L, 0.12, T * 0.96); take(res.fielder, T); P.end = T + 0.35;
+        if (res.sac) { toss(T + 0.5, T + 1.45, [L[0], L[1], 5], [0, 4, 3], 16); take('포수', T + 1.45); P.end = T + 1.6; }
       } else {
         seg(0, T, start, [L[0], L[1], 0.3], res.hmax);
         const wall = Field.bound(res.bb.spray) - 6, r0 = Math.hypot(L[0], L[1]), r1 = Math.min(r0 + 32, wall), k = r1 / Math.max(r0, 1);
@@ -623,38 +628,40 @@ const Game = (() => {
         seg(T, T + 0.7, [L[0], L[1], 0.3], [roll[0], roll[1], 0.3], 3.5);
         const f = S.fielders[res.fielder];
         fmove(res.fielder, [lerp(f.x, L[0], 0.6), lerp(f.y, L[1], 0.6)], 0.12, T);
-        P.fm.push({ pos: res.fielder, from: [lerp(f.x, L[0], 0.6), lerp(f.y, L[1], 0.6)], to: roll, t0: T, t1: T + 0.95 });
-        seg(T + 1.05, T + 1.95, [roll[0], roll[1], 5], [B2[0], B2[1], 4], 14);
-        fmove(res.bb.spray < 0 ? '2루수' : '유격수', B2, 0.3, T + 0.9);
-        P.end = T + 2.05;
+        P.fm.push({ pos: res.fielder, from: [lerp(f.x, L[0], 0.6), lerp(f.y, L[1], 0.6)], to: roll, t0: T, t1: T + 0.7 });
+        take(res.fielder, T + 0.72, true);
+        toss(T + 1.25, T + 2.15, [roll[0], roll[1], 5], [B2[0], B2[1], 4], 14);
+        fmove(base2, B2, 0.3, T + 0.9); take(base2, T + 2.15);
+        P.end = T + 2.25;
       }
     } else if (res.fielded) {
       const rF = Math.hypot(L[0], L[1]), T1 = clamp(rF / (res.bb.ev * 1.467 * 0.62), 0.45, 1.5);
       seg(0, T1, start, [L[0], L[1], 1], 0, 1);
-      fmove(res.fielder, L, 0.08, T1 * 0.95);
+      fmove(res.fielder, L, 0.08, T1 * 0.9); take(res.fielder, T1, true);
       const late = res.type === 'HIT' || res.type === 'E';
       if (res.dp) {
         const cover = res.fielder === '유격수' || res.fielder === '3루수' ? '2루수' : '유격수';
         fmove(cover, B2, 0.1, T1 + 0.5); if (res.fielder !== '1루수') fmove('1루수', B1, 0.1, T1);
-        seg(T1 + 0.22, T1 + 0.7, [L[0], L[1], 4], [B2[0], B2[1], 4], 4);
-        seg(T1 + 0.9, T1 + 1.5, [B2[0], B2[1], 4.5], [B1[0], B1[1], 4], 5);
-        P.end = T1 + 1.65;
+        else P.fm.push({ pos: '1루수', from: L, to: B1, t0: T1 + 0.5, t1: T1 + 1.5 });
+        toss(T1 + 0.38, T1 + 0.86, [L[0], L[1], 4], [B2[0], B2[1], 4], 4); take(cover, T1 + 0.86);
+        toss(T1 + 1.14, T1 + 1.74, [B2[0], B2[1], 4.5], [B1[0], B1[1], 4], 5); take('1루수', T1 + 1.74);
+        P.end = T1 + 1.9;
       } else if (res.fielder === '1루수') {
-        P.fm.push({ pos: '1루수', from: L, to: B1, t0: T1, t1: T1 + 0.6 }); P.end = T1 + 0.75;
-        seg(T1, T1 + 0.6, [L[0], L[1], 1], [B1[0], B1[1], 4]); P.segs[P.segs.length - 1].carry = true;      // 잡은 공을 들고 1루로 간다
+        P.fm.push({ pos: '1루수', from: L, to: B1, t0: T1 + 0.18, t1: T1 + 0.82 }); P.end = T1 + 0.97;      // 공을 글러브에 넣은 채 1루로 뛴다
       } else {
         fmove('1루수', B1, 0.1, T1);
-        const tt = T1 + (late ? 0.5 : 0.25);
-        seg(tt, tt + 0.7, [L[0], L[1], 4.5], res.type === 'E' ? [B1[0] + 9, B1[1] - 6, 9] : [B1[0], B1[1], 4], 5);
+        const tt = T1 + (late ? 0.66 : 0.42);
+        toss(tt, tt + 0.7, [L[0], L[1], 4.5], res.type === 'E' ? [B1[0] + 9, B1[1] - 6, 9] : [B1[0], B1[1], 4], 5);
+        if (res.type !== 'E') take('1루수', tt + 0.7);
         P.end = tt + 0.85;
       }
     } else {
       const T1 = 1.45;
       seg(0, T1, start, [L[0], L[1], 0.4], 0, 1);
-      fmove(res.fielder, L, 0.3, T1 + 0.15);
-      seg(T1 + 0.3, T1 + 1.15, [L[0], L[1], 5], [B2[0], B2[1], 4], 12);
-      fmove(res.bb.spray < 0 ? '2루수' : '유격수', B2, 0.3, T1 + 0.9);
-      P.end = T1 + 1.3;
+      fmove(res.fielder, L, 0.3, T1 - 0.02); take(res.fielder, T1, true);
+      toss(T1 + 0.55, T1 + 1.4, [L[0], L[1], 5], [B2[0], B2[1], 4], 12);
+      fmove(base2, B2, 0.3, T1 + 0.9); take(base2, T1 + 1.4);
+      P.end = T1 + 1.55;
     }
     // 주자
     const span = Math.max(1, ...res.moves.map((m) => m.to - m.from));
@@ -665,20 +672,6 @@ const Game = (() => {
       P.rm.push({ who: m.who, from: m.from, to: m.to, t0: 0.12, t1: 0.12 + (m.to - m.from) * (lateOut ? (P.end - 0.2) / (m.to - m.from) : per), out: !!m.out });
     });
     P.end = Math.max(P.end, ...P.rm.filter((r) => !r.out).map((r) => r.t1 + 0.1)) + 0.2;
-    // 수비수의 받기 · 던지기: 공의 구간이 끝나는 곳에 있는 수비수는 받고, 구간이 시작하는 곳에 있는 수비수는 던진다
-    const posAt = (pos, t) => {
-      let xy = home0[pos];
-      P.fm.forEach((m) => { if (m.pos === pos && t >= m.t0) { const u = smooth(clamp((t - m.t0) / (m.t1 - m.t0), 0, 1)); xy = [lerp(m.from[0], m.to[0], u), lerp(m.from[1], m.to[1], u)]; } });
-      return xy;
-    };
-    const who = (xy, t) => { let best = null, bd = 9; for (const pos in home0) { const q = posAt(pos, t), d = Math.hypot(q[0] - xy[0], q[1] - xy[1]); if (d < bd) { bd = d; best = pos; } } return best; };
-    P.acts = [];
-    P.segs.forEach((sg, i) => {
-      const dir = [sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]];
-      if (sg.carry) return;
-      if (i > 0 && sg.a[2] >= 4) { const pos = who(sg.a, sg.t0); if (pos) P.acts.push({ pos, kind: 'throw', t: sg.t0, dir }); }
-      if (sg.b[2] >= 1 && sg.b[2] < 10 && res.type !== 'HR') { const pos = who(sg.b, sg.t1); if (pos) P.acts.push({ pos, kind: 'catch', t: sg.t1, dir: [-dir[0], -dir[1]] }); }
-    });
     return P;
   }
   function updatePlay(now) {
@@ -695,15 +688,27 @@ const Game = (() => {
     }
     if (!P.done && te >= P.end) { P.done = true; finishPlay(P.res); }
   }
+  // 지금 공을 들고 있는 수비수 (없으면 null)
+  const holder = (te) => (S.play && S.play.holds.find((h) => te >= h.t0 && te < h.t1)) || null;
+  // 수비수의 글러브 · 손이 있는 자리. 3D 는 지난 장면에서 그린 손의 자리를 그대로 쓰고, 2D 는 그림의 손 높이로 셈한다.
+  // (선수는 멀리서도 보이게 실제보다 크게 그려서, 실제 높이의 공은 발치에 놓인다)
+  function handAt(pos, part, low) {
+    const q = S.pts && S.pts[pos]; if (q) return q[part];
+    const f = S.fielders[pos], p0 = Field.proj(f.x, f.y, 0), m = Math.max(p0.k * 6.1, minChar() * Field.cam.t) / 100 / p0.k, h = (low ? 9 : 22) * m, tl = Field.cam.tilt;
+    return [f.x + (part === 'glove' ? 21 : -21) * (low ? 0.3 : 1) * m, f.y + Math.sin(tl) * h, Math.cos(tl) * h];
+  }
   function playBallPos(now) {
     const P = S.play, te = (now - P.t0) / 1000;
     let cur = P.segs[0];
     for (const s of P.segs) if (te >= s.t0) cur = s;
-    const u0 = clamp((te - cur.t0) / (cur.t1 - cur.t0), 0, 1), u = cur.carry ? smooth(u0) : u0, a = cur.a, b = cur.b;      // 들고 가는 공은 수비수와 같은 빠르기로
+    const u = clamp((te - cur.t0) / (cur.t1 - cur.t0), 0, 1), a = cur.a, b = cur.b;
     let z = lerp(a[2], b[2], u) + cur.arc * 4 * u * (1 - u);
     if (cur.bounce) z += Math.abs(Math.sin(u * Math.PI * 4)) * 2.2 * (1 - u);
-    const uu = cur.arc > 20 ? 1 - Math.pow(1 - u, 1.25) : u;
-    return [lerp(a[0], b[0], uu), lerp(a[1], b[1], uu), z, P.res.type === 'HR' && te > cur.t1];
+    const uu = cur.arc > 20 ? 1 - Math.pow(1 - u, 1.25) : u, out = [lerp(a[0], b[0], uu), lerp(a[1], b[1], uu), z, P.res.type === 'HR' && te > cur.t1];
+    // 던진 손에서 떠나 받는 글러브로 들어가게 양 끝을 맞춘다
+    if (cur.from) { if (!cur.rel) cur.rel = handAt(cur.from, 'hand').slice(); for (let i = 0; i < 3; i++) out[i] += (cur.rel[i] - a[i]) * (1 - uu); }
+    if (cur.to) { const low = b[2] < 2, g1 = handAt(cur.to, 'glove', low), w = cur.from ? uu : smooth(clamp((u - 0.6) / 0.4, 0, 1)); for (let i = 0; i < 3; i++) out[i] += (g1[i] - b[i]) * w; }
+    return out;
   }
   async function finishPlay(res) {
     const tk = token, mine = meBat();
@@ -893,6 +898,7 @@ const Game = (() => {
     if (e.alpha != null) ctx.globalAlpha = e.alpha;
     (e.fig ? Art.figure : Art.chibi)(ctx, Object.assign({ lw: clamp(1.5 / sc, 1.3, 4) }, e));
     ctx.restore();
+    if (e.held) { const h = e.pose[(e.held === 'glove') === (e.glove === 'R') ? 'hR' : 'hL'], r = Math.max(2.8, 3.7 * sc); Art.drawBall(ctx, p.x + h[0] * sc, p.y + (h[1] - 1) * sc, r, Math.max(0.6, r * 0.12)); }      // 손 · 글러브에 든 공
   }
   function drawZone(alpha) {
     const a = Field.zoneToScreen(-1, 1), b = Field.zoneToScreen(1, -1), w = b.x - a.x, h = b.y - a.y;
@@ -1011,23 +1017,27 @@ const Game = (() => {
     const act = (pos) => {      // 지금 이 수비수가 하고 있는 받기 · 던지기 (없으면 null)
       if (!S.play || !S.play.acts) return null;
       const te = (now - S.play.t0) / 1000; let hit = null;
-      S.play.acts.forEach((a) => { if (a.pos !== pos) return; const d = te - a.t; if (a.kind === 'throw' ? d > -0.45 && d < 0.55 : d > -0.5 && d < 0.4) { if (!hit || a.kind === 'throw') hit = { clip: [a.kind, d], dir: a.dir, kind: a.kind, d }; } });
+S.play.acts.forEach((a) => {
+        if (a.pos !== pos) return; const d = te - a.t, f = S.fielders[pos];
+        if (a.kind === 'throw') { if (d > -a.pre && d < 0.55) hit = { clip: ['throw', d < 0 ? d * 0.45 / a.pre : d], dir: a.dir, kind: 'throw' }; } else if (hit && hit.kind === 'throw') return;
+        else if (a.kind === 'scoop') { const k = d < 0 ? 1 + d / 0.28 : f.run ? 1 - d / 0.3 : 1 - (d - 0.12) / 0.3; if (k > 0) hit = { scoop: smooth(clamp(k, 0, 1)), kind: 'scoop' }; } else if (d > (f.run ? -0.2 : -0.5) && d < 0.4) hit = { clip: ['catch', d], dir: a.dir, kind: 'catch' };
+      });
       return hit;
     };
+    const hold = S.play ? holder((now - S.play.t0) / 1000) : null;
     for (const pos in S.fielders) {
-      const f = S.fielders[pos];
-      if (pos === '포수') { if (camU > 0.5) list.push({ x: f.x, y: f.y, look: lookOf(fldRos().batters.find((b) => b.pos === '포수') || pit), team: fT, pose: Art.READY, head: 'helmet', glove: 'R', alpha: (camU - 0.5) * 2 }); continue; }
-      if (pos === '투수') {
+      const f = S.fielders[pos], ac = act(pos), held = hold && hold.pos === pos ? (ac && ac.kind === 'throw' ? 'hand' : 'glove') : null;
+      if (pos === '포수') { if (camU > 0.5) list.push({ fk: pos, held, x: f.x, y: f.y, look: lookOf(fldRos().batters.find((b) => b.pos === '포수') || pit), team: fT, pose: Art.READY, head: 'helmet', glove: 'R', alpha: (camU - 0.5) * 2 }); continue; }
+      if (pos === '투수' && !ac && !held) {
         const tp = S.pitT0 > 0 ? clamp((now - S.pitT0) / WINDUP, 0, 1) : 0, left = pit.hand === 'L';
-        if (f.run) list.push({ x: f.x, y: f.y, z: 0.8 * (1 - camU), look: lookOf(pit), team: fT, num: pit.no, name: pit.name, pose: Art.runPose(t * 14), glove: left ? 'L' : 'R' });
+        if (f.run) list.push({ fk: pos, x: f.x, y: f.y, z: 0.8 * (1 - camU), look: lookOf(pit), team: fT, num: pit.no, name: pit.name, pose: Art.runPose(t * 14), glove: left ? 'L' : 'R' });
         else list.push({ x: f.x, y: f.y, z: 0.8 * (1 - camU), fig: true, mir: left, boost: lerp(PIT_BOOST, 1, camU), look: lookOf(pit), team: fT, num: pit.no, name: pit.name,
           pose: Art.pitchSide(tp), glove: 'L', ball: tp < Art.RELEASE && S.phase !== 'play' ? 'R' : null });   // 옆모습 세트 → 와인드업 → 투구 (왼손은 좌우 뒤집기)
         continue;
       }
-      const pl = fldRos().batters.find((b) => b.pos === pos);
-      const ac = act(pos);
-      if (ac && !(f.run && ac.kind === 'catch' && ac.d < -0.2)) list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, name: pl ? pl.name : '', pose: Object.assign({}, Art.READY, { clip: ac.clip }), dir: ac.dir, glove: 'R' });
-      else list.push({ x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, name: pl ? pl.name : '', pose: f.run ? Art.runPose(t * 14 + f.x) : Art.READY, glove: 'R' });
+const pl = pos === '투수' ? pit : fldRos().batters.find((b) => b.pos === pos), me = { fk: pos, held, x: f.x, y: f.y, look: lookOf(pl || pit), team: fT, num: pl ? pl.no : 0, name: pl ? pl.name : '', glove: 'R' };
+      if (ac && ac.clip) list.push(Object.assign(me, { pose: Object.assign({}, Art.READY, { clip: ac.clip }), dir: ac.dir }));
+      else list.push(Object.assign(me, { pose: ac ? Art.scoopPose(ac.scoop) : f.run ? Art.runPose(t * 14 + f.x) : Art.READY }));
     }
     // 주자
     const runner = (who, bpos, moving) => {
@@ -1063,8 +1073,8 @@ const Game = (() => {
       const b = S.ball, te = (now - b.t0) / 1000;
       drawBallAt([b.from[0] + b.vel[0] * te, b.from[1] + b.vel[1] * te, b.from[2] + b.vel[2] * te - 16 * te * te], true);
     } else if (S.ball && S.ball.kind === 'play' && S.play) {
-      const pos = playBallPos(now);
-      if (!pos[3]) drawBallAt(pos, true);
+      const pos = hold ? null : playBallPos(now);      // 들고 있는 공은 수비수의 손 · 글러브에 그린다
+      if (pos && !pos[3]) drawBallAt(pos, true);
     }
     // 타격 불꽃
     if (S.spark) {
@@ -1092,7 +1102,7 @@ const Game = (() => {
       ctx.fillRect(f.x + f.vx * te, f.y + f.vy * te + 90 * te * te, 3.2, 3.2);
     });
     ctx.globalAlpha = 1;
-    if (q3) { G3.scene(R, { W, H, dpr, cam: Field.cam, time: t, cheer: S.cheer, board, mound: 1 - camU, chars: q3.chars, balls: q3.balls }); q3 = null; }
+    if (q3) { G3.scene(R, { W, H, dpr, cam: Field.cam, time: t, cheer: S.cheer, board, mound: 1 - camU, chars: q3.chars, balls: q3.balls }); S.pts = {}; q3.chars.forEach((e) => { if (e.fk && e.pts) S.pts[e.fk] = e.pts; }); q3 = null; } else S.pts = null;
   }
   function frame(now) {
     if (!active) return;

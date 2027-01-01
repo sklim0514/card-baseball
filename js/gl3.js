@@ -580,8 +580,9 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
         dy = fig ? 0 : P.dy; const lx = fig ? 0 : P.lean;
         const hip0 = fig ? [P.hip[0], -P.hip[1]] : [lx * 0.5, 17 - dy], ch0 = fig ? [P.chest[0], -P.chest[1]] : [lx, 36 - dy];
         let ux = ch0[0] - hip0[0], uy = ch0[1] - hip0[1]; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+        const bd = !fig && P.bend ? P.bend : 0;      // 앞으로 숙이기
         UP = [ux, uy, 0]; const N3 = [uy, -ux, 0], yb = fig ? (P.yb || 0) * Math.PI / 180 : 0, cb = Math.cos(yb); sb = Math.sin(yb);
-        S3 = [N3[0] * cb, N3[1] * cb, -sb]; W3 = [N3[0] * sb, N3[1] * sb, cb]; Bf = [S3, UP, W3];
+        S3 = [N3[0] * cb, N3[1] * cb, -sb]; W3 = [N3[0] * sb, N3[1] * sb, cb]; if (bd) { const a = bd * 1.05; UP = [0, Math.cos(a), Math.sin(a)]; W3 = [0, -Math.sin(a), Math.cos(a)]; } Bf = [S3, UP, W3];
         yh = fig ? Math.max(-80, Math.min(80, P.yh || 0)) * Math.PI / 180 : 0;
         const hipH = hipRest[1];
         Hc = fig ? [hip0[0] * 1.15, hip0[1] / 30 * hipH * 0.955, 0] : [lx * 0.5, hipH * 0.955 - dy * 2.3, 0];
@@ -618,7 +619,7 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
           const cs = fig ? [ch0[0] + N3[0] * s * 13 * cb - ux * 4.5, ch0[1] + N3[1] * s * 13 * cb - uy * 4.5] : [s * 14.5 + lx, 36 - dy], g = fig ? 0.92 : 1.45;
           let ox = (h[0] - cs[0]) * g, oy = (h[1] - cs[1]) * g; if (oy > 8) oy = 8 + (oy - 8) * 0.72;
           const eh = fig ? (P['e' + k] || [-sb * 0.6 + s * cb * 0.6, 1]) : null, hint = fig ? add([eh[0], -eh[1], 0], mul(W3, -0.35)) : [s * 0.5, -1, -0.5];
-          const wait = !fig && o.glove, r = ik3(sj, wait ? [s * (o.glove === k ? 9 : 8), sj[1] - 21, o.glove === k ? 16 : 15] : [sj[0] + ox, sj[1] + oy, hz[k]], len(rU), len(rL), wait ? [s * 0.8, -0.7, -0.3] : hint);      // 수비 준비: 두 손을 앞으로 내민다
+          const wait = !fig && o.glove, r = ik3(sj, wait ? mixv([s * (o.glove === k ? 9 : 8), sj[1] - 21, o.glove === k ? 16 : 15], [s * (o.glove === k ? 2 : 6), o.glove === k ? 12 : 13, sj[2] + 4], bd) : [sj[0] + ox, sj[1] + oy, hz[k]], len(rU), len(rL), wait ? [s * 0.8, -0.7, -0.3] : hint);      // 수비 준비: 두 손을 앞으로 내민다
           const Ru = comp(swing(norm(ap(Bf, rU)), norm(sub(r.j, sj))), Bf); setB('upperarm' + sf, Ru, sj);
           const Rl = comp(swing(norm(ap(Ru, rL)), norm(sub(r.e, r.j))), Ru); setB('lowerarm' + sf, Rl, r.j); setB('hand' + sf, Rl, r.e);
           hand[k] = add(r.e, mul(norm(sub(r.e, r.j)), 3.4)); arm[k] = { S: sj, E: r.j, Ru, Rl, Rh: Rl, W: r.e, sf };
@@ -662,6 +663,7 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
         }
         // 앞모습 자세는 L · R 이 화면 쪽 이름이라, 실제 동작을 쓸 때는 반대 손이다 (글러브 낀 손으로 던지지 않게)
         const GK = o.glove && clip && !fig ? (o.glove === 'R' ? 'L' : 'R') : o.glove;
+        const BK = o.held === 'hand' ? (GK === 'L' ? 'R' : 'L') : o.ball, BR = Math.max(1.93, o.ballR || 0);
         // 투수의 세트 자세: 글러브를 가슴 앞에 세우고, 공 쥔 손을 그 안에 숨긴다. 두 손이 벌어지면 실제 동작을 그대로 따른다
         if (clip && P.clip[0] === 'pitch' && o.glove && o.ball && mdl.hold && mdl.palm && gearM('glove')) {
           const G = arm[o.glove], B = arm[o.ball], gs = G.sf[1], bs = B.sf[1], k = 1 - sstep(8, 17, len(sub(G.W, B.W))), cm = MK / 100 * 1.02;
@@ -679,12 +681,17 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
           }
         }
         if (!fig && !clip && GK && mdl.palm) {      // 수비 준비: 글러브를 타자 쪽으로 벌려 내민다
-          const pg = mdl.palm[arm[GK].sf[1]], s0 = arm[GK].sf === '_l' ? 1 : -1, a = norm([-0.25 * s0, -0.35, 0.8]), z0 = [0.1 * s0, 0.7, 0.55], z = norm(sub(z0, mul(a, dot(z0, a)))), x1 = cross(a, z), x0 = cross(pg.a, pg.p);
+          const pg = mdl.palm[arm[GK].sf[1]], s0 = arm[GK].sf === '_l' ? 1 : -1, bb = P.bend || 0, a = norm(mixv([-0.25 * s0, -0.35, 0.8], [-0.1 * s0, -0.9, 0.35], bb)), z0 = mixv([0.1 * s0, 0.7, 0.55], [0, 0.35, 0.9], bb), z = norm(sub(z0, mul(a, dot(z0, a)))), x1 = cross(a, z), x0 = cross(pg.a, pg.p);
           arm[GK].Rg = [0, 1, 2].map((i) => add(mul(a, pg.a[i]), add(mul(z, pg.p[i]), mul(x1, x0[i]))));
         }
         const gk = GK && arm[GK], hide = gk && gearM('glove') && mdl.palm ? (gk.sf === '_l' ? 1 : -1) : 0;
         const long = UF.under && (((o.num || 0) * 7 + (L.skin || 0) * 3 + (L.hair || 0)) % 5) < 3;      // 속옷(언더셔츠)을 길게 입은 선수
-        drawModel(mdl, F, { skin: tint, brow: mixc(HR, '#000000', 0.35), uni: uniTex(T), label: labelTex(T, o.num, o.name), patch: patTex(T), hide, glv2: rgb(UF.cap), text: mirS, slv: long ? rgb(UF.under) : null, glv: o.mitts ? rgb(UF.mitts) : null, shoe: rgb(UF.shoe) }, o.alpha == null ? 1 : o.alpha, o.bat ? 1 : o.ball && mdl.hold ? 2 : 0);
+        drawModel(mdl, F, { skin: tint, brow: mixc(HR, '#000000', 0.35), uni: uniTex(T), label: labelTex(T, o.num, o.name), patch: patTex(T), hide, glv2: rgb(UF.cap), text: mirS, slv: long ? rgb(UF.under) : null, glv: o.mitts ? rgb(UF.mitts) : null, shoe: rgb(UF.shoe) }, o.alpha == null ? 1 : o.alpha, o.bat ? 1 : BK && mdl.hold ? 2 : 0);
+        if (o.fk && GK && mdl.hold && mdl.palm) {      // 글러브 포켓과 던지는 손의 자리: 날아가는 공의 양 끝을 여기에 맞춘다
+          const G = arm[GK], H = arm[GK === 'L' ? 'R' : 'L'], pg = mdl.palm[G.sf[1]], R = G.Rg || G.Rh, cm = MK / 100, c = add(G.W, add(mul(ap(R, pg.x), 2 * cm), add(mul(ap(R, pg.a), 11.5 * cm), mul(ap(R, pg.p), 1.2 * cm + BR * 0.9))));
+          o.pts = { glove: p(c), hand: p(add(H.W, ap(H.Rh, sub(mdl.hold[H.sf[1]], Jn('hand' + H.sf))))) };
+          if (o.held === 'glove') { parts.push([M.sphere, rgb('#f7f5ef'), w([BR, 0, 0]), w([0, BR, 0]), w([0, 0, BR]), p(c)]); if (gearM('seam')) parts.push([gearM('seam'), rgb('#c8202c'), w([BR, 0, 0]), w([0, BR, 0]), w([0, 0, BR]), p(c)]); }
+        }
         ['L', 'R'].forEach((k) => {
           const hk = hand[k], A = arm[k], sd = A.sf[1], gm = gearM('glove'), pm = mdl.palm && mdl.palm[sd];
           if (GK === k) {
@@ -694,8 +701,8 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
               parts.push([gm, rgb(c[0]), w(gx), w(gy), w(gz), at, GLV]); parts.push([gearM('lace'), rgb(c[1]), w(gx), w(gy), w(gz), at]);
             } else mitt(hk, fig ? sb <= 0 : k === 'L');
           }
-          if (o.ball === k) {
-            if (mdl.hold) { const c = add(A.W, ap(A.Rh, sub(mdl.hold[sd], Jn('hand' + A.sf)))), br = 1.93, ax = [0, 1, 2].map((i) => mul(ap(A.Rh, [pm.x, pm.a, pm.p][i]), br)); parts.push([M.sphere, rgb('#f7f5ef'), w(ax[0]), w(ax[1]), w(ax[2]), p(c)]); if (gearM('seam')) parts.push([gearM('seam'), rgb('#c8202c'), w(ax[0]), w(ax[1]), w(ax[2]), p(c)]); } else ballAt(hk);
+          if (BK === k) {
+            if (mdl.hold) { const c = add(A.W, ap(A.Rh, sub(mdl.hold[sd], Jn('hand' + A.sf)))), br = BR, ax = [0, 1, 2].map((i) => mul(ap(A.Rh, [pm.x, pm.a, pm.p][i]), br)); parts.push([M.sphere, rgb('#f7f5ef'), w(ax[0]), w(ax[1]), w(ax[2]), p(c)]); if (gearM('seam')) parts.push([gearM('seam'), rgb('#c8202c'), w(ax[0]), w(ax[1]), w(ax[2]), p(c)]); } else ballAt(hk);
           }
         });
         head(add(hpos, ap(Rh, sub(mdl.headC, Jn('head')))), mdl.headR[1] / 24.6, yh, fig ? P.tilt : 0, o.head || 'cap', true);
@@ -955,6 +962,7 @@ const sm = gearM('seam');
         else if (dx * dx + dy * dy > 1e-6) { const fx = dx * c.right[0] + dy * c.right[1], fz = dx * c.back[0] + dy * c.back[1], want = Math.atan2(fx, fz); if (h.yaw == null) h.yaw = want; else { let df = want - h.yaw; df = Math.atan2(Math.sin(df), Math.cos(df)); h.yaw += df * 0.35; } }
         h.x = e.x; h.y = e.y; heads[id] = h; seen[id] = 1; e.yaw = h.yaw;
       }
+      if (e.held) e.ballR = 2.3 / (u * e.k);      // 작게 보이는 선수의 공도 보이게
       R.figure({ X: mul(c.right, e.mir ? -u : u), Y: mul(c.up, u), Z: mul(c.back, u), O: [e.x, e.y, e.z || 0] }, e);
     });
     Object.keys(heads).forEach((k) => { if (!seen[k]) delete heads[k]; });
