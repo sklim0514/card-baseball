@@ -1,7 +1,7 @@
 // sw.js — 홈 화면 앱으로 깔았을 때 인터넷 없이도 실행되게, 게임 파일을 기기에 저장해 둔다
 'use strict';
 
-const CACHE = 'card-baseball-v32';
+const CACHE = 'card-baseball-v33';
 // 중계 목소리 묶음(voice/*.bin)은 크고 잘 바뀌지 않아서 따로 둔다. 게임을 새 판으로 바꿔도 다시 받지 않는다
 const VOICE = 'card-baseball-voice';
 const FILES = [
