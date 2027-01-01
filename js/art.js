@@ -625,7 +625,9 @@ const Art = (() => {
   function cardFigure(ctx, card, team, lw, yaw) {
     const left = card.hand === 'L';
     const o = cardSpec(card);
-    if (typeof G3 !== 'undefined' && G3.cardFigure(ctx, card, team, o, yaw)) return;
+    // 3D 사람 모델이 있으면 타자 카드는 실제 사람의 준비 자세를 쓴다 (계산한 자세는 먼 쪽 팔이 몸에 묻혀 끊겨 보였다)
+    const real = card.kind === 'bat' && typeof G3 !== 'undefined' && G3.hasModels && G3.hasModels();
+    if (typeof G3 !== 'undefined' && G3.cardFigure(ctx, card, team, real ? batSide({ ld: 0, sw: 0, cy: null, time: 0.6 }) : o, (yaw || 0) + (real ? (card.hand === 'L' ? 1.0 : -1.0) : 0))) return;      // 앞쪽 비스듬히 보이게 돌린다
     ctx.save(); if (left) ctx.scale(-1, 1);
     if (card.kind !== 'bat') ctx.translate(-4, 0);
     figure(ctx, Object.assign({ look: lookOf(card), team, num: card.no, lw: lw || 1.7, hs: 0.9, mir: left }, o));
