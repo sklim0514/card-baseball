@@ -433,8 +433,10 @@ const Game = (() => {
   function callout(text, cls = '') {
     const el = $('#callout'); el.textContent = text; el.className = 'callout ' + cls; void el.offsetWidth; el.classList.add('show');
   }
-  function timingTag(text, cls = '') {
-    const el = $('#timing'); el.textContent = text; el.className = 'timing ' + cls; void el.offsetWidth; el.classList.add('show');
+  // play: 타구가 나갈 때. 구장 전체 화면에서 외야수를 가리지 않게 전광판 높이에 띄운다
+  function timingTag(text, cls = '', play) {
+    const el = $('#timing'); el.textContent = text; el.style.top = '';
+    if (play) { Field.setCam(1); el.style.top = Math.max(24, Field.proj(0, 484, 84).y) + 'px'; Field.setCam(S.camT || 0); } el.className = 'timing ' + cls; void el.offsetWidth; el.classList.add('show');
   }
   function banner(title, sub = '', ms = 1400) {
     const el = $('#banner');
@@ -575,8 +577,8 @@ const Game = (() => {
     S.phase = 'play'; markPitch(bb.foul ? 'foul' : 'inplay');
     S.spark = { t0: now, pos: at };
     Sfx.crack(bb.q);
-    if (mine) timingTag((bb.hz > 0 ? '핫존! ' : bb.hz < 0 ? '콜드존 · ' : '') + (Math.abs(dt) <= 30 ? '완벽한 타이밍!' : dt < 0 ? '조금 빨랐어요' : '조금 늦었어요'), Math.abs(dt) <= 30 ? 'good' : '');
-    else if (bb.hz && !cfg.practice) timingTag(bb.hz > 0 ? '핫존으로 들어간 공' : '콜드존으로 들어간 공', bb.hz > 0 ? 'bad' : 'good');
+    if (mine) timingTag((bb.hz > 0 ? '핫존! ' : bb.hz < 0 ? '콜드존 · ' : '') + (Math.abs(dt) <= 30 ? '완벽한 타이밍!' : dt < 0 ? '조금 빨랐어요' : '조금 늦었어요'), Math.abs(dt) <= 30 ? 'good' : '', !bb.foul);
+    else if (bb.hz && !cfg.practice) timingTag(bb.hz > 0 ? '핫존으로 들어간 공' : '콜드존으로 들어간 공', bb.hz > 0 ? 'bad' : 'good', !bb.foul);
     if (bb.foul) {
       const sx = bb.spray < 0 ? -1 : 1;
       S.ball = { kind: 'free', t0: now, from: at, vel: [sx * rnd(40, 90), rnd(-30, 30), rnd(25, 60)] };

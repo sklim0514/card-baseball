@@ -355,7 +355,9 @@ const G3 = (() => {
     }
     const setLight = () => { const l = norm(add(add(mul(cam.right, -0.38), mul(cam.up, 0.72)), mul(cam.back, 0.58))); cam.light = l; gl.uniform3f(U.uLight, l[0], l[1], l[2]); };
     // field.js 의 카메라와 똑같은 투영 (c: { D, H, tilt, f, cx, cy })
+    let fcam = null;
     function setFieldCam(c, near, far) {
+      fcam = c;
       const s = Math.sin(c.tilt), k = Math.cos(c.tilt), W = cam.W, H = cam.H;
       const r1 = [0, s, k, c.D * s - c.H * k], rd = [0, k, -s, c.D * k + c.H * s];
       const sx = 2 * c.f / W, ox = 2 * c.cx / W - 1, sy = 2 * c.f / H, oy = 1 - 2 * c.cy / H, A = (far + near) / (far - near), B = -2 * far * near / (far - near);
@@ -650,7 +652,9 @@ const G3 = (() => {
     }
 
     /* ---------- 경기장 ---------- */
-    let park = null;
+    let park = null, big = null;
+    try { big = Park3.attach(gl, sh); } catch (e) { big = null; }
+    gl.useProgram(prog);
     function buildPark() {
       const B = Field.bound, polar = Field.polar, WALL = 10, MAXD = 62, ARC = [];
       for (let d = -MAXD; d <= MAXD + 0.01; d += 4) ARC.push(d);
@@ -739,6 +743,16 @@ const G3 = (() => {
     function drawPark(s) {
       if (!park) buildPark();
       const t = s.time || 0, cheer = s.cheer || 0, un = { unlit: true };
+      if (big) {
+        big.draw(vp, fcam, s); gl.useProgram(prog); bound = null;
+        const h = 0.8 * (s.mound == null ? 0 : s.mound);
+        draw(M.quad, [0.95, 0.95, 0.94], [1, 0, 0], [0, 0.26, 0], [0, 0, 1], [0, 60.5, h + 0.03], un);      // 투수판
+        draw(M.quad, [1, 1, 1], [67, 0, 0], [0, 0, 21], [0, -1, 0], [0, 484.4, 84], { mode: 2, tex: boardTex(s.board, t), unlit: true });
+        gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.ONE, gl.ONE);
+        big.lamps.forEach((l) => draw(M.quad, [0.9, 0.95, 1.05], l.X, [0, 0, 92], [0, -1, 0], l.c, { mode: 2, tex: park.glow, unlit: true }));
+        gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.BLEND); gl.depthMask(true);
+        return;
+      }
       gl.disable(gl.DEPTH_TEST); world(park.ground, un);
       const mh = 0.8 * (s.mound == null ? 0 : s.mound);
       if (mh > 0.02) draw(M.mound, rgb('#cf9a62'), [9.5, 0, 0], [0, 9.5, 0], [0, 0, mh], [0, 60.5, 0], un);
@@ -754,6 +768,7 @@ const G3 = (() => {
     function shadows(list) {
       if (!list.length) return;
       gl.enable(gl.BLEND); gl.depthMask(false);
+      list.forEach((q) => { if (q.len) [0.62, 2.52, 3.9, 5.5].forEach((a) => { const ca = Math.cos(a), sa = Math.sin(a), h = q.len / 2, w = q.rx * 0.34; draw(M.disc, [0, 0, 0], [ca * h, sa * h, 0], [-sa * w, ca * w, 0], [0, 0, 1], [q.x + ca * h * 0.9, q.y + sa * h * 0.9, (q.z || 0) + 0.035], { unlit: true, alpha: 0.10 * (q.a / 0.26) }); }); });
       list.forEach((q) => draw(M.disc, [0, 0, 0], [q.rx, 0, 0], [0, q.ry, 0], [0, 0, 1], [q.x, q.y, (q.z || 0) + 0.04], { unlit: true, alpha: q.a == null ? 0.26 : q.a }));
       gl.disable(gl.BLEND); gl.depthMask(true);
     }
@@ -775,7 +790,7 @@ const G3 = (() => {
     R.setFieldCam(s.cam, 2, 14000);
     R.drawPark(s);
     const c = R.cam, sh = [];
-    s.chars.forEach((e) => { const u = e.sc / e.k, wd = e.fig && e.pose.fL ? 16 + Math.abs(e.pose.fL[0] - e.pose.fR[0]) * 0.55 : 23; sh.push({ x: e.x + (e.fig ? (e.pose.fL[0] + e.pose.fR[0]) / 2 * u * (e.mir ? -1 : 1) : 0), y: e.y, z: e.z, rx: wd * u, ry: Math.max(wd * u * 0.32, 5 * u / Math.max(0.2, Math.sin(s.cam.tilt) + 0.22)), a: 0.26 * (e.alpha == null ? 1 : e.alpha) }); });
+    s.chars.forEach((e) => { const u = e.sc / e.k, wd = e.fig && e.pose.fL ? 16 + Math.abs(e.pose.fL[0] - e.pose.fR[0]) * 0.55 : 23; sh.push({ x: e.x + (e.fig ? (e.pose.fL[0] + e.pose.fR[0]) / 2 * u * (e.mir ? -1 : 1) : 0), y: e.y, z: e.z, rx: wd * u, ry: Math.max(wd * u * 0.32, 5 * u / Math.max(0.2, Math.sin(s.cam.tilt) + 0.22)), a: 0.26 * (e.alpha == null ? 1 : e.alpha), len: 52 * u }); });
     (s.balls || []).forEach((b) => sh.push({ x: b.pos[0], y: b.pos[1], z: 0, rx: Math.max(2 / b.k0, 0.2), ry: Math.max(2 / b.k0, 0.2) * 0.6, a: 0.28 }));
     R.shadows(sh);
     const seen = {};
