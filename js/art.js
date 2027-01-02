@@ -551,7 +551,7 @@ const Art = (() => {
      cy: 맞히는 높이(캐릭터 좌표),  time: 초 (서 있을 때 방망이를 살짝 흔든다) */
   const BAT_LEN = 48;
   function batSide(q) {
-    const sw = q.sw || 0, ld = clamp(q.ld || 0, 0, 2), t = q.time || 0;
+    const bk = q.bunt || 0, sw = bk > 0 ? 0.6 * bk : q.sw || 0, ld = clamp(bk > 0 ? 2 : q.ld || 0, 0, 2), t = q.time || 0;      // bunt: 번트 자세 (0 → 1, 방망이를 플레이트 위로 눕혀 내민다)
     const lift = ld <= 1 ? ld : 2 - ld, back = Math.min(ld, 1), plant = Math.max(0, ld - 1);
     const wag = sw > 0 ? 0 : 1 - back, w1 = Math.sin(t * 3.1) * wag, w2 = Math.sin(t * 1.9 + 1) * wag;
     const cy = clamp(q.cy == null ? -43 : q.cy, -60, -27);
@@ -585,7 +585,8 @@ const Art = (() => {
       eR: [K([[0, -0.3], [0.6, 0.15], [0.8, 0.8], [1, 1]]), K([[0, 1], [0.6, 1], [1, -0.25]])], eL: [0.2, 1],
     };
     const bat = { at: [G[0] - v[0] * 2, G[1] - v[1] * 2], v: [v[0] * BAT_LEN, v[1] * BAT_LEN], lay: sw < 0.84 ? 'f' : 'b', d3: [Math.cos(e3) * Math.cos(p3), Math.sin(e3), Math.cos(e3) * Math.sin(p3)] };
-    if (sw > 0.2 && sw < 0.97) {
+    if (bk > 0) { bat.slide = bk; pose.hR = [G[0] + v[0] * lerp(4.5, 19, bk), G[1] + v[1] * lerp(4.5, 19, bk)]; }      // 위 손은 방망이 가운데로 올려 잡는다
+    else if (sw > 0.2 && sw < 0.97) {
       bat.trail = [];
       for (let i = 0; i < 9; i++) {
         const s = sw - i * 0.045; if (s < 0.14) break;

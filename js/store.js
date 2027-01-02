@@ -13,7 +13,10 @@ const Store = (() => {
     starter: null,    // 선발 투수 카드 id
     closer: null,     // 마무리 투수 카드 id (정하지 않았으면 불펜에서 가장 좋은 투수가 맡는다)
     league: null, game: null, sound: true, flat: false,      // flat: 2D 화면으로 보기 (기본은 3D)
-   
+    level: 'normal',  // 난이도: 'easy' 쉬움 · 'normal' 보통 · 'hard' 어려움
+    replay: true,     // 홈런과 좋은 수비의 다시보기
+    champs: [],       // 한국시리즈에서 우승한 시즌들
+    daily: null,      // 오늘의 미션 (season.js 의 Daily)
     benchGift: false, // 후보 선수 선물(후보 타자 2명 · 후보 투수 2명)을 받았는지
     coinGift: false,  // Claude 안(아티팩트)에서 주는 코인 선물을 받았는지
     giftsTaken: [],   // 선물함에서 이미 받은 선물의 id (같은 선물을 두 번 받지 않게)

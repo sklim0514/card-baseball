@@ -324,7 +324,7 @@ const Park3 = (() => {
     const bindT = (i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); };
     const put = (m) => { gl.bindBuffer(gl.ARRAY_BUFFER, m.b); for (let i = 0; i < 4; i++) gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, i * 12); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
     const use = (q, vp, c, s) => {
-      gl.useProgram(q.p); gl.uniformMatrix4fv(q.u.uVP, false, vp); gl.uniform3f(q.u.uEye, 0, -c.D, c.H); gl.uniform1f(q.u.uZ, 1); gl.uniform1i(q.u.uNoise, 1);
+      gl.useProgram(q.p); gl.uniformMatrix4fv(q.u.uVP, false, vp); gl.uniform3f(q.u.uEye, c.X || 0, -c.D, c.H); gl.uniform1f(q.u.uZ, 1); gl.uniform1i(q.u.uNoise, 1);
       if (q.u.uT) { gl.uniform1f(q.u.uT, (s.time || 0) % 1000); gl.uniform1f(q.u.uCheer, s.cheer || 0); gl.uniform1i(q.u.uCrowd, 2); gl.uniform1i(q.u.uSign, 3); }
     };
     return {

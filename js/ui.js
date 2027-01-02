@@ -453,20 +453,20 @@ const UI = (() => {
   const gameLine = (g) => `${g.inn}회${g.half ? '말' : '초'} · ${teamById(g.teams[0]).city} ${g.R[0]} : ${g.R[1]} ${teamById(g.teams[1]).city}`;
   function lobby() {
     if (!st.league) st.league = League.create(1);
-    const next = st.game ? null : League.advance(st.league, st.team);
-    if (!st.game && !next) return seasonEnd();
+    const up = upcoming(), next = up.m || null;
+    if (up.end) return up.end === 'season' ? seasonEnd() : postEnd();
     show('scr-lobby'); topbar('#lobbyBar', { install: true });
     const t = myTeam(), me = League.standings(st.league).find((r) => r.team.id === st.team);
     const opp = next ? teamById(next.h === st.team ? next.a : next.h) : null;
     $('#lobby').innerHTML = `
       <section class="hero" style="--c1:${t.c1};--c2:${t.c2};--c3:${t.c3}">
-        <div class="hero-txt"><p class="kicker">시즌 ${st.league.season} · 현재 ${me.rank}위</p><h2>${esc(t.full)}</h2>
+        <div class="hero-txt"><p class="kicker">시즌 ${st.league.season} · ${st.league.post ? '가을야구' : `현재 ${me.rank}위`}${st.champs && st.champs.length ? ` · 우승 ${st.champs.length}회` : ''}</p><h2>${esc(t.full)}</h2>
           <p class="rec"><b>${me.w}</b>승 <b>${me.l}</b>패 <b>${me.d}</b>무</p>
-          <div class="hero-btns"><button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button><button type="button" class="song-btn" data-act="cast">중계 설정</button>${Store.user() ? '<button type="button" class="song-btn gift-btn" data-act="gifts">선물함<i class="gift-n" hidden></i></button>' : ''}</div></div>
+          <div class="hero-btns"><button type="button" class="song-btn" data-act="song">♪ 응원가 듣기</button><button type="button" class="song-btn" data-act="cast">중계 설정</button><button type="button" class="song-btn gift-btn" data-act="daily">오늘의 미션<i class="gift-n" data-daily${Daily.ready() ? '' : ' hidden'}>${Daily.ready()}</i></button>${Store.user() ? '<button type="button" class="song-btn gift-btn" data-act="gifts">선물함<i class="gift-n" hidden></i></button>' : ''}</div></div>
         <canvas id="heroArt" width="560" height="270" aria-hidden="true"></canvas>
       </section>
       <div class="menu">
-        <button type="button" class="mcard primary" data-go="league"><b>리그 모드</b><span>${st.game ? '이어하기 · ' + esc(gameLine(st.game)) : `다음 경기 · ${next.h === st.team ? '홈' : '원정'} vs ${esc(opp.full)}`}</span></button>
+        <button type="button" class="mcard primary" data-go="league"><b>리그 모드</b><span>${st.game ? '이어하기 · ' + esc(gameLine(st.game)) : `${next.post ? esc(Post.title(next)) : '다음 경기'} · ${next.h === st.team ? '홈' : '원정'} vs ${esc(opp.full)}`}</span></button>
         <button type="button" class="mcard" data-go="roster"><b>선수단</b><span>카드 · 능력치 · 타순 바꾸기</span></button>
         <button type="button" class="mcard" data-go="shop"><b>상점</b><span>선수팩 사기 · 새 선수 영입</span></button>
         <button type="button" class="mcard" data-go="stats"><b>기록</b><span>타율 · 방어율 · 순위</span></button>
@@ -589,7 +589,7 @@ const UI = (() => {
       box.onclick = (e) => {
         const hit = (k) => e.target.closest(`[data-${k}]`);
         const up = hit('up'), ord = hit('ord'), pk = hit('pick'), slot = hit('slot');
-        if (up) { if (Store.upgrade(id, +up.dataset.up)) { Sfx.coin(); paint(); } else toast('코인이 부족해요'); }
+        if (up) { if (Store.upgrade(id, +up.dataset.up)) { Daily.count('up'); Store.save(); Sfx.coin(); paint(); } else toast('코인이 부족해요'); }
         if (ord) {
           const i = st.lineup.indexOf(id), j = i + (+ord.dataset.ord);
           if (j >= 0 && j < 9) { [st.lineup[i], st.lineup[j]] = [st.lineup[j], st.lineup[i]]; Store.save(true); Sfx.click(); paint(); }
@@ -652,6 +652,24 @@ const UI = (() => {
 
   /* ---------- 리그 ---------- */
   const pct3 = (r) => (r.w + r.l ? r.pct.toFixed(3) : '-');
+  /* ---------- 난이도 ---------- */
+  const LEVELS = { easy: ['쉬움', 0.8, '공이 조금 느리고 맞히기 쉬워요'], normal: ['보통', 1, '기본 난이도예요'], hard: ['어려움', 1.3, '공이 빠르고 상대 타자가 잘 쳐요'] };
+  const levelOf = () => (LEVELS[st.level] ? st.level : 'normal');
+  const levelsHTML = () => { const k = levelOf(), L = LEVELS[k]; return `<span>난이도</span>${Object.keys(LEVELS).map((v) => `<button type="button" data-lv="${v}" aria-pressed="${v === k}">${LEVELS[v][0]}</button>`).join('')}<small>${L[2]} · 경기 코인 ${L[1]}배</small>`; };
+  // 다음에 할 일: { m: 다음 경기 } · { end: 'season' 정규 시즌이 끝남 | 'post' 가을야구가 끝남 } · 하던 경기가 있으면 {}
+  function upcoming() {
+    if (st.game) return {};
+    const lg = st.league, m = League.advance(lg, st.team) || (lg.post ? Post.next(lg, st.team) : null);
+    return m ? { m } : { end: lg.post ? 'post' : 'season' };
+  }
+  function bracketHTML(P) {
+    const tm = (id, s) => `<span class="tm${s && s.win === id ? ' win' : ''}">${emblemSVG(teamById(id), 22)}${esc(teamById(id).nick)}</span>`;
+    return `<ol class="bracket">${Post.NAMES.map((name, k) => {
+      const s = P.series[k], need = k === 0 ? '4위는 1승(1승을 안고 시작), 5위는 2승이 필요해요' : k === 3 ? '7판 4승제' : '3판 2승제';
+      if (!s) return `<li class="wait"><b>${name}</b><div class="vs2">${tm(P.seeds[3 - k])}<i>:</i><span>${Post.NAMES[k - 1]} 승리 팀</span></div><small>${need}</small></li>`;
+      return `<li class="${s.win ? '' : 'now'}"><b>${name}</b><div class="vs2">${tm(s.hi, s)}<i>${s.w[0]} : ${s.w[1]}</i>${tm(s.lo, s)}</div><small>${s.games.length ? s.games.map((x, i) => `${i + 1}차전 ${esc(teamById(x.a).city)} ${x.as}:${x.hs} ${esc(teamById(x.h).city)}`).join(' · ') + (k === 0 ? ' · 4위는 1승을 안고 시작했어요' : '') : need}</small></li>`;
+    }).join('')}</ol>`;
+  }
   const streak = (r) => (r.st ? r.sn + { W: '승', L: '패', D: '무' }[r.st] : '-');
   function standingsHTML(rows) {
     return `<div class="tblwrap"><table class="rank"><thead><tr><th>순위</th><th class="l">팀</th><th>경기</th><th>승</th><th>패</th><th>무</th><th>승률</th><th>게임차</th><th>연속</th></tr></thead><tbody>
@@ -659,10 +677,10 @@ const UI = (() => {
       </tbody></table></div>`;
   }
   function league() {
-    const lg = st.league, next = st.game ? null : League.advance(lg, st.team);
-    if (!st.game && !next) return seasonEnd();
+    const lg = st.league, up = upcoming(), next = up.m || null;
+    if (up.end) return up.end === 'season' ? seasonEnd() : postEnd();
     Store.save();
-    show('scr-league'); topbar('#leagueBar', { back: true, title: `리그 모드 · 시즌 ${lg.season}` });
+    show('scr-league'); topbar('#leagueBar', { back: true, title: `${lg.post ? '가을야구' : '리그 모드'} · 시즌 ${lg.season}` });
     const g = st.game, away = teamById(g ? g.teams[0] : next.a), home = teamById(g ? g.teams[1] : next.h);
     const mine = [];
     lg.rounds.forEach((rd) => rd.games.forEach((x) => { if (x.hs !== null && (x.h === st.team || x.a === st.team)) mine.push(x); }));
@@ -672,22 +690,25 @@ const UI = (() => {
     }).join('');
     $('#league').innerHTML = `
       <section class="nextgame">
-        <p class="kicker">${g ? '진행 중인 경기' : '다음 경기'} · 남은 경기 ${League.myGamesLeft(lg, st.team)}</p>
+        <p class="kicker">${g ? '진행 중인 경기' : '다음 경기'} · ${lg.post ? esc(Post.title(g ? g.post : next)) : `남은 경기 ${League.myGamesLeft(lg, st.team)}`}</p>
         <div class="matchup"><div class="mt">${emblemSVG(away, 56)}<b>${esc(away.full)}</b><span>원정</span></div>
           <div class="vsbig">${g ? `${g.R[0]} : ${g.R[1]}<small>${g.inn}회${g.half ? '말' : '초'}</small>` : 'VS'}</div>
           <div class="mt">${emblemSVG(home, 56)}<b>${esc(home.full)}</b><span>홈</span></div></div>
         <button type="button" class="btn big" id="play">${g ? '이어하기' : '경기 시작'}</button>
+        <div class="levels" id="levels">${levelsHTML()}</div>
       </section>
-      <section><h2 class="sec">순위</h2>${standingsHTML(League.standings(lg))}
-        <p class="hint">승률은 승 ÷ (승 + 패)로 계산하고, 9회까지 동점이면 무승부예요.</p></section>
+      ${lg.post ? `<section><h2 class="sec">가을야구 대진</h2>${bracketHTML(lg.post)}</section>` : ''}
+      <section><h2 class="sec">${lg.post ? '정규 시즌 최종 순위' : '순위'}</h2>${standingsHTML(League.standings(lg))}
+        <p class="hint">승률은 승 ÷ (승 + 패)로 계산해요. 9회까지 동점이면 연장을 11회까지 하고, 그래도 같으면 무승부예요. 시즌이 끝나면 순위대로 가을야구를 해요.</p></section>
       <section><div class="stat-head"><h2 class="sec">팀 기록</h2><button type="button" class="btn small ghost" data-go="stats">선수 기록 보기</button></div>${teamStatsHTML(Stats.table(liveLg()), true)}</section>
       ${recent ? `<section><h2 class="sec">최근 내 경기</h2><ul class="recent">${recent}</ul></section>` : ''}`;
     $('#play').onclick = () => { Sfx.unlock(); Sfx.click(); playLeague(); };
+    $('#levels').onclick = (e) => { const b = e.target.closest('[data-lv]'); if (!b) return; st.level = b.dataset.lv; Sfx.click(); Store.save(); $('#levels').innerHTML = levelsHTML(); };
   }
   /* ---------- 기록 ---------- */
   const f3 = (x) => Stats.f3(x), f2 = (x) => Stats.f2(x);
   // [열쇠, 머리글, 적는 법, 기본 정렬(−1 큰 것부터 · 1 작은 것부터)]
-  const BAT_COLS = [['avg', '타율', (r) => f3(r.avg), -1], ['g', '경기'], ['pa', '타석'], ['ab', '타수'], ['h', '안타'], ['d', '2루타'], ['t', '3루타'], ['hr', '홈런'], ['rbi', '타점'], ['r', '득점'], ['bb', '볼넷'], ['so', '삼진'],
+  const BAT_COLS = [['avg', '타율', (r) => f3(r.avg), -1], ['g', '경기'], ['pa', '타석'], ['ab', '타수'], ['h', '안타'], ['d', '2루타'], ['t', '3루타'], ['hr', '홈런'], ['rbi', '타점'], ['r', '득점'], ['bb', '볼넷'], ['so', '삼진'], ['sb', '도루'], ['cs', '도루 실패'],
     ['obp', '출루율', (r) => f3(r.obp), -1], ['slg', '장타율', (r) => f3(r.slg), -1], ['ops', 'OPS', (r) => f3(r.ops), -1]];
   const PIT_COLS = [['era', '방어율', (r) => f2(r.era), 1], ['g', '경기'], ['w', '승'], ['l', '패'], ['sv', '세이브'], ['hd', '홀드'], ['outs', '이닝', (r) => Stats.ip(r.outs)], ['so', '탈삼진'], ['bb', '볼넷'], ['h', '피안타'], ['hr', '피홈런'], ['r', '실점'], ['er', '자책점'],
     ['whip', 'WHIP', (r) => f2(r.whip), 1]];
@@ -741,7 +762,7 @@ const UI = (() => {
     $$('[data-sort]', $('#stats')).forEach((b) => { b.onclick = () => { Sfx.click(); statsSort[tab] = b.dataset.sort; statsPage(tab); }; });
   }
   /* 하고 있는 경기의 기록도 바로 보여 준다 (경기가 끝나야 시즌 기록에 합쳐지지만, 그 전에도 화면에는 더해서 적는다. 승패만 경기가 끝난 뒤에 붙는다) */
-  const liveBox = () => { const g = st.game; return g && g.box && g.ros && g.teams ? g : null; };
+  const liveBox = () => { const g = st.game; return g && g.box && g.ros && g.teams && !g.post ? g : null; };      // 가을야구 경기는 시즌 기록에 넣지 않는다
   // 하고 있는 경기의 기록지에서 내 선수의 줄 (없으면 null)
   function liveRow(id) {
     const g = liveBox(); if (!g) return null;
@@ -807,47 +828,151 @@ const UI = (() => {
   }
   function playLeague() {
     if (!st.game) {
-      const m = League.advance(st.league, st.team);
-      if (!m) return seasonEnd();
-      st.game = Game.newState(m.a, m.h, st.team); Store.save(true);
+      const up = upcoming(), m = up.m;
+      if (!m) return up.end === 'season' ? seasonEnd() : postEnd();
+      st.game = Game.newState(m.a, m.h, st.team, m.post ? 99 : 0); if (m.post) st.game.post = { k: m.k, n: m.n, hi: st.league.post.series[m.k].hi, w: st.league.post.series[m.k].w.slice() };      // 가을야구는 승부가 날 때까지
+      Store.save(true);
     }
     show('scr-game'); $('#coach').hidden = true;
-    gameOpts = { state: st.game, onSave: () => Store.save(), onEnd: onGameEnd, league: st.league };
+    gameOpts = { state: st.game, onSave: () => Store.save(), onEnd: onGameEnd, onEvent: missionEvent, league: st.league, level: levelOf(), replay: st.replay !== false };
     Game.start(gameOpts);
+  }
+  // 경기에서 일어난 일을 오늘의 미션에 센다
+  function missionEvent(name, d) {
+    if (name === 'pitch') {
+      if (d.mine && d.end === 'BB') Daily.count('bb');
+      if (!d.mine && d.end === 'K') Daily.count('k');
+      const r = d.res; if (!r || !d.mine) return;
+      if (r.type === 'HIT' || r.type === 'HR') Daily.count('hit');
+      if (r.type === 'HR') Daily.count('hr'); if (r.type === 'HIT' && r.nb >= 2) Daily.count('xb');
+      if (r.runs) Daily.count('run', r.runs);
+      if (r.bunt && (r.sacB || r.type === 'HIT')) Daily.count('bunt');
+    } else if (name === 'steal') { if (d.mine && d.ok) Daily.count('sb'); }
+    else if (name === 'half' && !d.bat && !d.runs) Daily.count('zero');
   }
   function onGameEnd(g) {
     const my = g.me, op = 1 - my, diff = g.R[my] - g.R[op], kind = diff > 0 ? 'W' : diff < 0 ? 'L' : 'D';
     const items = [[{ W: '승리 보상', L: '경기 참가 보상', D: '무승부 보상' }[kind], { W: 300, L: 100, D: 150 }[kind]],
       [`득점 ${g.R[my]}점`, g.R[my] * 10], [`안타 ${g.stat.hits}개`, g.stat.hits * 8], [`홈런 ${g.stat.hr}개`, g.stat.hr * 40], [`삼진 ${g.stat.k}개`, g.stat.k * 10]];
+    if (g.post && kind === 'W') items.push(['가을야구 승리', 200]);
+    const lvk = Game.LV_KEYS[g.lv == null ? 1 : g.lv], mul = LEVELS[lvk][1], base = items.reduce((a, c) => a + c[1], 0);
+    if (mul !== 1) items.push([`난이도 ${LEVELS[lvk][0]} ${mul}배`, Math.round(base * mul) - base]);
+    Daily.count('play'); if (kind === 'W') Daily.count('win');
     const total = items.reduce((a, c) => a + c[1], 0);
-    if (g.box) Stats.merge(st.league, { teams: g.teams, ids: Stats.idsOf(g), box: g.box, R: g.R });   // 오늘 기록을 시즌 기록에 더한다
-    st.coins += total; League.report(st.league, st.team, g.R[1], g.R[0]); st.game = null; gameOpts = null; Store.save(true);
+    if (g.post) Post.record(st.league, { teams: g.teams, ids: Stats.idsOf(g), box: g.box, R: g.R });      // 가을야구 기록은 시즌 기록과 따로 쌓는다
+    else if (g.box) Stats.merge(st.league, { teams: g.teams, ids: Stats.idsOf(g), box: g.box, R: g.R });   // 오늘 기록을 시즌 기록에 더한다
+    st.coins += total; if (!g.post) League.report(st.league, st.team, g.R[1], g.R[0]); st.game = null; gameOpts = null; Store.save(true);
     show('scr-result');
     if (kind === 'W') Sfx.fanfare(); else Sfx.coin();
     const tA = teamById(g.teams[0]), tH = teamById(g.teams[1]);
-    const row = (sd, t) => `<tr><td class="l">${esc(t.city)}</td>${Array.from({ length: 9 }, (_, i) => `<td>${g.line[sd][i] == null ? (sd === 1 && i === 8 ? 'X' : '') : g.line[sd][i]}</td>`).join('')}<td class="tot">${g.R[sd]}</td><td class="tot">${g.H[sd]}</td><td class="tot">${g.E[sd]}</td><td class="tot">${g.B[sd]}</td></tr>`;
+    const cols = Math.max(9, g.inn), done = g.post ? st.league.post.series[g.post.k] : null, ready = Daily.ready();
+    const row = (sd, t) => `<tr><td class="l">${esc(t.city)}</td>${Array.from({ length: cols }, (_, i) => `<td>${g.line[sd][i] == null ? (sd === 1 && i === cols - 1 ? 'X' : '') : g.line[sd][i]}</td>`).join('')}<td class="tot">${g.R[sd]}</td><td class="tot">${g.H[sd]}</td><td class="tot">${g.E[sd]}</td><td class="tot">${g.B[sd]}</td></tr>`;
     $('#result').innerHTML = `
       <div class="panel center res-${kind}">
-        <p class="kicker">경기 종료</p>
+        <p class="kicker">${g.post ? esc(Post.title(g.post)) + ' · ' : ''}경기 종료${g.inn > 9 ? ` · 연장 ${g.inn}회` : ''}</p>
         <h2 class="welcome">${{ W: '승리!', L: '패배', D: '무승부' }[kind]}</h2>
+        ${done ? `<p class="desc">${esc(teamById(done.hi).nick)} <b>${done.w[0]} : ${done.w[1]}</b> ${esc(teamById(done.lo).nick)}${done.win ? ` · ${esc(teamById(done.win).full)} ${g.post.k === 3 ? '우승!' : '다음 단계 진출!'}` : ''}</p>` : ''}
         <div class="matchup"><div class="mt">${emblemSVG(tA, 52)}<b>${esc(tA.full)}</b></div><div class="vsbig">${g.R[0]} : ${g.R[1]}</div><div class="mt">${emblemSVG(tH, 52)}<b>${esc(tH.full)}</b></div></div>
-        <div class="tblwrap"><table class="linescore"><thead><tr><th class="l">팀</th>${Array.from({ length: 9 }, (_, i) => `<th>${i + 1}</th>`).join('')}<th class="tot">R</th><th class="tot">H</th><th class="tot">E</th><th class="tot">B</th></tr></thead><tbody>${row(0, tA)}${row(1, tH)}</tbody></table></div>
+        <div class="tblwrap"><table class="linescore"><thead><tr><th class="l">팀</th>${Array.from({ length: cols }, (_, i) => `<th>${i + 1}</th>`).join('')}<th class="tot">R</th><th class="tot">H</th><th class="tot">E</th><th class="tot">B</th></tr></thead><tbody>${row(0, tA)}${row(1, tH)}</tbody></table></div>
         ${boxHTML(g)}
         <ul class="earn">${items.filter((x) => x[1] > 0).map((x) => `<li><span>${x[0]}</span><b>+${x[1]}</b></li>`).join('')}<li class="sum"><span>받은 코인</span><b><i class="coin"></i>${total}</b></li></ul>
+        ${ready ? `<p class="desc">오늘의 미션 ${ready}개를 끝냈어요. 로비의 <b>오늘의 미션</b>에서 코인을 받으세요.</p>` : ''}
         <button type="button" class="btn big" id="next">확인</button></div>`;
     $('#next').onclick = () => { Sfx.click(); league(); };
   }
+  // 상을 받은 선수의 그림 (내 카드든 상대 팀 선수든)
+  function playerOf(teamId, id) { const c = cardById(id); if (c) return c; const r = cpuRoster(teamId); return r.batters.concat(r.pitcher, r.bench, r.pen).find((x) => x.id === id) || null; }
+  function mvpHTML(title, m) { return m ? `<div class="mvp"><canvas width="184" height="224" data-mvp aria-hidden="true"></canvas><div><p class="kicker">${title}</p><h4>${esc(m.name)}</h4><p>${esc(teamById(m.team).full)}</p><p>${m.line}</p></div></div>` : ''; }
+  function drawMvp(box, m) {
+    const cv = $('[data-mvp]', box), p = m && playerOf(m.team, m.id); if (!cv || !p) return;
+    const x = cv.getContext('2d'); x.save(); x.translate(92 + (m.kind === 'bat' ? (p.hand === 'L' ? -14 : 14) : 0), 216); x.scale(1.95, 1.95); Art.cardFigure(x, Object.assign({ kind: m.kind }, p), teamById(m.team), 1.7); x.restore();
+  }
+  // 정규 시즌이 끝났다: 순위 보상과 시상식, 그리고 가을야구가 시작된다
   async function seasonEnd() {
-    const rows = League.standings(st.league), me = rows.find((r) => r.team.id === st.team), reward = SEASON_REWARD[me.rank - 1], season = st.league.season;
-    st.coins += reward; st.league = League.create(season + 1); Store.save(true);
+    const lg = st.league, rows = League.standings(lg), me = rows.find((r) => r.team.id === st.team), reward = SEASON_REWARD[me.rank - 1], season = lg.season;
+    const ranks = rows.map((r) => r.team.id), mvp = Awards.mvp(lg, ranks), titles = Awards.titles(lg), own = (x) => x && x.team === st.team, prize = own(mvp) ? 500 : 0, tp = titles.filter(own).length * 100;
+    st.coins += reward + prize + tp; Post.create(lg); Store.save(true);
     show('scr-league'); topbar('#leagueBar', { back: true, title: `시즌 ${season} 종료` }); $('#league').innerHTML = '';
     if (me.rank === 1) Sfx.fanfare();
     const my = flow;
-    await modal(`<p class="kicker">시즌 ${season} 최종 순위</p><h3 class="bigrank">${me.rank === 1 ? '우승!' : me.rank + '위'}</h3>
+    await modal(`<p class="kicker">시즌 ${season} 정규 시즌 최종 순위</p><h3 class="bigrank">${me.rank === 1 ? '정규 시즌 1위!' : me.rank + '위'}</h3>
       <p>${esc(myTeam().full)} · ${me.w}승 ${me.l}패 ${me.d}무</p>${standingsHTML(rows)}
-      <p class="reward"><i class="coin"></i><b>${reward}</b> 코인 시즌 보상</p>
-      <div class="modal-actions"><button type="button" class="btn" data-v="ok">시즌 ${season + 1} 시작</button></div>`);
+      ${mvpHTML('정규 시즌 MVP', mvp)}
+      <ul class="titles">${titles.map((x) => `<li class="${own(x) ? 'me' : ''}"><em>${x.name}</em><b>${esc(x.who)}</b><span>${x.val}</span></li>`).join('')}</ul>
+      <p class="reward"><i class="coin"></i><b>${reward + prize + tp}</b> 코인${prize || tp ? ` (순위 ${reward}${prize ? ` · MVP ${prize}` : ''}${tp ? ` · 개인 타이틀 ${tp}` : ''})` : ' 시즌 보상'}</p>
+      <p class="inst">이제 <b>가을야구</b>예요. ${['한국시리즈로 바로 갑니다. 네 번 먼저 이기면 우승이에요!', '플레이오프부터 시작해요.', '준플레이오프부터 시작해요.', '와일드카드 결정전부터예요. 1승만 하면 올라가요.', '와일드카드 결정전부터예요. 두 번 이겨야 올라가요.'][me.rank - 1]}</p>
+      <div class="modal-actions"><button type="button" class="btn" data-v="ok">가을야구 시작</button></div>`, (box) => drawMvp(box, mvp));
     if (my === flow) league();
+  }
+  // 가을야구가 끝났다: 우승 팀, 한국시리즈 MVP, 보상. 그다음 새 시즌
+  let champRaf = 0;
+  function postEnd() {
+    const lg = st.league, P = lg.post, me = Post.mine(P, st.team), champ = teamById(P.champ), season = lg.season, fin = P.series[3];
+    const inKs = fin.hi === st.team || fin.lo === st.team, reward = me.champ ? 3000 : inKs ? 1200 : me.won * 300, prize = P.mvp && P.mvp.team === st.team ? 300 : 0;
+    if (me.champ) st.champs = (st.champs || []).concat(season);
+    st.coins += reward + prize; st.league = League.create(season + 1); Store.save(true);
+    show('scr-result');
+    const L = Math.max(...fin.w), lo = Math.min(...fin.w);
+    $('#result').innerHTML = `<div class="panel center res-${me.champ ? 'W' : 'D'}">
+      <p class="kicker">시즌 ${season} 한국시리즈 · ${L}승 ${lo}패</p><h2 class="welcome">${me.champ ? '우승!' : `${esc(champ.full)} 우승`}</h2>
+      <canvas id="champCv" width="960" height="460" aria-label="우승 트로피"></canvas>
+      ${me.champ ? `<p class="desc">${esc(champ.full)}가 한국시리즈 정상에 올랐어요. 축하해요, 감독님!</p>` : `<p class="desc">${me.lost ? `우리 팀은 ${Post.NAMES[me.lost.k]}에서 멈췄어요. 다음 시즌에 다시 도전해요.` : ''}</p>`}
+      ${mvpHTML('한국시리즈 MVP', P.mvp)}
+      <div>${bracketHTML(P)}</div>
+      ${reward + prize ? `<p class="reward"><i class="coin"></i><b>${reward + prize}</b> 코인 가을야구 보상</p>` : ''}
+      <button type="button" class="btn big" id="next">시즌 ${season + 1} 시작</button></div>`;
+    drawMvp($('#result'), P.mvp); champShow($('#champCv'), champ, P, me.champ);
+    if (me.champ) { Sfx.fanfare(); Sfx.cheer(3); setTimeout(() => { if (current === 'scr-result') Sfx.cheer(3); }, 2600); }
+    $('#next').onclick = () => { Sfx.click(); cancelAnimationFrame(champRaf); league(); };
+  }
+  // 우승 장면: 선수 넷이 트로피를 둘러싸고 꽃가루가 날린다
+  function champShow(cv, team, P, mine) {
+    const W = cv.width, H = cv.height, x = cv.getContext('2d'), back = document.createElement('canvas'); back.width = W; back.height = H;
+    const b = back.getContext('2d'), g = b.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0a1233'); g.addColorStop(1, team.c1); b.fillStyle = g; b.fillRect(0, 0, W, H);
+    b.save(); b.translate(W / 2, H * 0.42); b.fillStyle = 'rgba(255,236,170,.10)'; for (let i = 0; i < 14; i++) { b.rotate(Math.PI / 7); b.beginPath(); b.moveTo(0, 0); b.lineTo(-60, -700); b.lineTo(60, -700); b.fill(); } b.restore();
+    b.fillStyle = 'rgba(0,0,0,.35)'; b.fillRect(0, H - 34, W, 34);
+    const r = mine ? null : cpuRoster(team.id), list = mine ? st.lineup.slice().sort((p, q) => GRADES[cardById(q).g].rank - GRADES[cardById(p).g].rank).slice(0, 3).map(cardById).concat(cardById(st.starter)) : r.batters.slice(0, 3).concat(r.pitcher);
+    [[125, 0], [300, 1], [660, 3], [835, 2]].forEach(([px, k]) => { const p = list[k]; if (!p) return; b.save(); b.translate(px, H - 22); b.scale(3.05, 3.05); Art.cardFigure(b, Object.assign({ kind: k === 3 ? 'pit' : 'bat' }, p), team, 1.7); b.restore(); });
+    // 트로피
+    b.save(); b.translate(W / 2, H - 30);
+    const gold = (x0, x1) => { const q = b.createLinearGradient(x0, 0, x1, 0); [[0, '#8a5a06'], [0.22, '#ffe9a0'], [0.42, '#f0b323'], [0.62, '#fff6cf'], [0.8, '#d3920f'], [1, '#6f4703']].forEach(([o, c]) => q.addColorStop(o, c)); return q; };
+    b.fillStyle = '#1a1410'; b.fillRect(-72, -42, 144, 42); b.fillStyle = '#2c221a'; b.fillRect(-60, -58, 120, 16);
+    b.fillStyle = gold(-44, 44); b.fillRect(-46, -36, 92, 22); b.fillStyle = '#3b2600'; b.font = '13px "Black Han Sans", sans-serif'; b.textAlign = 'center'; b.textBaseline = 'middle'; b.fillText('CHAMPIONS', 0, -24);
+    b.fillStyle = gold(-26, 26); b.beginPath(); b.moveTo(-34, -58); b.quadraticCurveTo(-8, -78, -11, -128); b.lineTo(11, -128); b.quadraticCurveTo(8, -78, 34, -58); b.fill();
+    b.strokeStyle = gold(-118, 118); b.lineWidth = 11; [-1, 1].forEach((s) => { b.beginPath(); b.moveTo(s * 66, -262); b.bezierCurveTo(s * 130, -268, s * 122, -176, s * 42, -160); b.stroke(); });
+    b.fillStyle = gold(-76, 76); b.beginPath(); b.moveTo(-76, -286); b.bezierCurveTo(-74, -190, -46, -138, 0, -126); b.bezierCurveTo(46, -138, 74, -190, 76, -286); b.fill();
+    b.fillStyle = '#8a5a06'; b.beginPath(); b.ellipse(0, -286, 76, 13, 0, 0, 6.3); b.fill(); b.fillStyle = gold(-76, 76); b.beginPath(); b.ellipse(0, -289, 76, 12, 0, 0, 6.3); b.fill(); b.fillStyle = '#6d4604'; b.beginPath(); b.ellipse(0, -288, 64, 8.5, 0, 0, 6.3); b.fill();
+    Art.drawBall(b, 0, -312, 31, 2.4);
+    b.restore();
+    const cols = [team.c1, team.c2, team.c3, '#ffd43b', '#ffffff', '#ff6b6b'], conf = Array.from({ length: 130 }, () => ({ x: Math.random() * W, y: Math.random() * H - H, v: 70 + Math.random() * 110, a: Math.random() * 6.3, s: 7 + Math.random() * 9, c: pick(cols), w: 1 + Math.random() * 3 }));
+    let last = performance.now();
+    const paint = (now) => {
+      if (!cv.isConnected || current !== 'scr-result') return;
+      const dt = Math.min(0.05, (now - last) / 1000), t = now / 1000; last = now; x.drawImage(back, 0, 0);
+      const gl = x.createRadialGradient(W / 2, H * 0.4, 10, W / 2, H * 0.4, 190); gl.addColorStop(0, `rgba(255,240,180,${0.16 + 0.07 * Math.sin(t * 3)})`); gl.addColorStop(1, 'rgba(255,240,180,0)'); x.fillStyle = gl; x.fillRect(0, 0, W, H);
+      conf.forEach((c) => { c.y += c.v * dt; if (c.y > H + 12) { c.y = -12; c.x = Math.random() * W; } x.save(); x.translate(c.x + Math.sin(t * c.w + c.a) * 18, c.y); x.rotate(t * c.w + c.a); x.fillStyle = c.c; x.fillRect(-c.s / 2, -c.s * 0.25, c.s, c.s * 0.5 * Math.abs(Math.cos(t * c.w * 1.7 + c.a)) + 1); x.restore(); });
+      champRaf = requestAnimationFrame(paint);
+    };
+    cancelAnimationFrame(champRaf); paint(last);
+  }
+  /* ---------- 오늘의 미션 ---------- */
+  function dailyBox() {
+    return modal('', (box) => {
+      const paint = (got) => {
+        const list = Daily.view(), left = list.filter((v) => !v.got).length;
+        box.innerHTML = `<p class="kicker">오늘의 미션</p><h3>${got ? `코인 ${nf(got)}개를 받았어요!` : left ? '목표를 채우고 코인을 받아요' : '오늘 미션을 모두 끝냈어요!'}</h3>
+          <ul class="miss">${list.map((v, i) => `<li><div><b>${v.text}</b> <em>코인 ${v.coin} · ${v.n}/${v.goal}</em></div><div class="bar"><i style="width:${Math.round(v.n / v.goal * 100)}%"></i></div>${v.got ? '<span class="ok">받음</span>' : `<button type="button" class="btn small" data-claim="${i}"${v.done ? '' : ' disabled'}>받기</button>`}</li>`).join('')}</ul>
+          <p class="note">세 개를 모두 받으면 코인 ${Daily.ALL}개를 더 드려요. 미션은 밤 12시에 바뀌고, 리그와 가을야구 경기에서 한 것을 세어요.</p>
+          <div class="modal-actions"><button type="button" class="btn ghost" data-v="">닫기</button></div>`;
+      };
+      box.onclick = (e) => {
+        const b = e.target.closest('[data-claim]'); if (!b || b.disabled) return;
+        const got = Daily.claim(+b.dataset.claim); if (!got) return;
+        Sfx.coin(); paint(got);
+        if (current === 'scr-lobby') { topbar('#lobbyBar', { install: true }); const n = $('[data-daily]'), k = Daily.ready(); if (n) { n.textContent = k; n.hidden = !k; } }
+      };
+      paint(0);
+    });
   }
 
   /* ---------- 경기 중 메뉴 ---------- */
@@ -860,7 +985,11 @@ const UI = (() => {
         <button type="button" class="btn ghost" data-v="sound">${st.sound ? '소리 끄기' : '소리 켜기'}</button>
         <button type="button" class="btn ghost" data-v="cast">중계 설정</button>
         ${G3.supported() ? `<button type="button" class="btn ghost" data-v="view">${st.flat ? '3D 화면으로 보기' : '2D 화면으로 보기'}</button>` : ''}
+        <button type="button" class="btn ghost" data-v="level">난이도: ${LEVELS[levelOf()][0]}</button>
+        <button type="button" class="btn ghost" data-v="replay">${st.replay !== false ? '다시보기 끄기' : '다시보기 켜기'}</button>
         <button type="button" class="btn ghost" data-v="exit">로비로 나가기</button></div>`);
+      if (v === 'level') { const ks = Object.keys(LEVELS); st.level = ks[(ks.indexOf(levelOf()) + 1) % 3]; if (gameOpts) gameOpts.level = st.level; Sfx.click(); Store.save(); toast(`난이도 ${LEVELS[st.level][0]} · ${LEVELS[st.level][2]}`); continue; }
+      if (v === 'replay') { st.replay = st.replay === false; if (gameOpts) gameOpts.replay = st.replay; Sfx.click(); Store.save(); continue; }
       if (v === 'sound') { toggleSound(); continue; }
       if (v === 'view') { toggleView(); continue; }
       if (v === 'cast') { await castPanel(); continue; }
@@ -935,7 +1064,7 @@ const UI = (() => {
   /* ---------- 선물함: 관리자가 보낸 선물을 수령 버튼으로 받는다 ---------- */
   const nf = (n) => n.toLocaleString('ko-KR');
   let giftShown = '';   // 이미 한 번 띄워 보여 준 선물들 (로비에 올 때마다 다시 띄우지 않게)
-  function giftBadge() { const b = $('.gift-n'); if (!b) return; const n = Store.pendingGifts().length; b.textContent = n; b.hidden = !n; }
+  function giftBadge() { const b = $('.gift-n:not([data-daily])'); if (!b) return; const n = Store.pendingGifts().length; b.textContent = n; b.hidden = !n; }
   // 로비에 왔을 때: 서버의 선물함을 확인한다 (1분에 한 번). 새 선물이 있으면 선물함을 띄운다
   async function inboxCheck(tries) {
     giftBadge();
@@ -1409,6 +1538,7 @@ service cloud.firestore {
       if (act && act.dataset.act === 'sound') { toggleSound(); act.textContent = st.sound ? '소리 켬' : '소리 끔'; }
       if (act && act.dataset.act === 'view') { Sfx.unlock(); toggleView(); const again = { 'scr-lobby': lobby, 'scr-league': league, 'scr-shop': shop, 'scr-roster': () => roster('mine'), 'scr-stats': () => statsPage() }[current]; if (again) again(); }
       if (act && act.dataset.act === 'account') { Sfx.unlock(); Sfx.click(); account(); }
+      if (act && act.dataset.act === 'daily') { Sfx.unlock(); Sfx.click(); dailyBox(); }
       if (act && act.dataset.act === 'gifts') { Sfx.unlock(); Sfx.click(); giftOpen(); }
       if (act && act.dataset.act === 'install') { Sfx.unlock(); Sfx.click(); install(); }
       if (e.target.id === 'btnReset') askReset();

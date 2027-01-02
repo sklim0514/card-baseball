@@ -4,7 +4,7 @@
 
 const Field = (() => {
   let W = 800, H = 500, pad = 0, padTop = 0;
-  const cam = { D: 11, H: 4.3, tilt: 0, f: 800, cx: 400, cy: 150, st: 0, ct: 1, t: 0 };
+  const cam = { X: 0, yaw: 0, cw: 1, sw: 0, D: 11, H: 4.3, tilt: 0, f: 800, cx: 400, cy: 150, st: 0, ct: 1, t: 0 };
   // 스트라이크존: 절반 폭, 중심 높이, 절반 높이 (피트)
   const ZONE = { hw: 0.83, cz: 2.5, hh: 0.95 };
   const BASES = [[0, 0], [63.64, 63.64], [0, 127.28], [-63.64, 63.64]];
@@ -64,11 +64,19 @@ const Field = (() => {
   function setCam(t) {
     const a = pitchCam(), b = fieldCam(), u = smooth(clamp(t, 0, 1));
     for (const k of ['D', 'H', 'tilt', 'f', 'cx', 'cy']) cam[k] = lerp(a[k], b[k], u);
+    cam.X = 0; cam.yaw = 0; cam.cw = 1; cam.sw = 0;
     cam.st = Math.sin(cam.tilt); cam.ct = Math.cos(cam.tilt); cam.t = u;
   }
+  // 다시보기: 카메라를 eye 에 두고 at 을 화면 가운데에 본다. view: 화면의 짧은 쪽에 담을 폭 (at 이 있는 거리에서, 피트)
+  function lookAt(eye, at, view) {
+    const dx = at[0] - eye[0], dy = at[1] - eye[1], dh = Math.max(Math.hypot(dx, dy), 0.1), dist = Math.hypot(dh, at[2] - eye[2]);
+    cam.X = eye[0]; cam.D = -eye[1]; cam.H = eye[2]; cam.yaw = Math.atan2(dx, dy); cam.cw = Math.cos(cam.yaw); cam.sw = Math.sin(cam.yaw);
+    cam.tilt = Math.atan2(eye[2] - at[2], dh); cam.st = Math.sin(cam.tilt); cam.ct = Math.cos(cam.tilt);
+    cam.f = Math.min(W, H) * dist / view; cam.cx = W / 2; cam.cy = H / 2; cam.t = 0;
+  }
   function cs(X, Y, Z) {
-    const ry = Y + cam.D, rz = Z - cam.H;
-    return [X, ry * cam.st + rz * cam.ct, ry * cam.ct - rz * cam.st];
+    const ax = X - cam.X, ay = Y + cam.D, rx = ax * cam.cw - ay * cam.sw, ry = ax * cam.sw + ay * cam.cw, rz = Z - cam.H;
+    return [rx, ry * cam.st + rz * cam.ct, ry * cam.ct - rz * cam.st];
   }
   function proj(X, Y, Z = 0) {
     const c = cs(X, Y, Z), d = Math.max(c[2], 0.05), k = cam.f / d;
@@ -230,5 +238,5 @@ const Field = (() => {
     return [lerp(a[0], c[0], u), lerp(a[1], c[1], u)];
   }
 
-  return { cam, setSize, setCam, proj, draw, bound, polar, zoneToScreen, screenToZone, zoneWorld, basePos, pathPos, ZONE, BASES, MOUND, POS_XY, size: () => [W, H] };
+  return { cam, setSize, setCam, lookAt, proj, draw, bound, polar, zoneToScreen, screenToZone, zoneWorld, basePos, pathPos, ZONE, BASES, MOUND, POS_XY, size: () => [W, H] };
 })();

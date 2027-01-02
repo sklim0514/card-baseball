@@ -527,7 +527,7 @@ button.card:hover { transform: translateY(-4px); }
   .modal-box { padding: 14px 18px; gap: 8px; }
   .modal-box h3 { font-size: 22px; line-height: 1.2; }
   .modal-actions.col { flex-direction: row; }
-  .modal-actions.col .btn { flex: 1 1 0; padding: 9px 8px; font-size: 16px; }
+  .modal-actions.col .btn { flex: 1 1 30%; padding: 9px 8px; font-size: 16px; }
   .nick-form .btn { margin-bottom: 3px; }
   .auth { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
   .auth > :not(.fld) { grid-column: 1 / -1; }
@@ -640,6 +640,17 @@ button.card:hover { transform: translateY(-4px); }
 .act.throw { background: radial-gradient(circle at 35% 30%, #9ad6ff, #2b7fe0 60%, #0f3d8a); box-shadow: 0 8px 0 #0a2a63, 0 14px 24px rgba(0, 0, 0, .5); }
 .act:active:not(:disabled) { transform: translateY(6px); box-shadow: 0 2px 0 #5d0a17; }
 .act:disabled { filter: grayscale(.75) brightness(.7); cursor: default; }
+.act.bunt { background: radial-gradient(circle at 35% 30%, #ffe08a, #e08a12 60%, #8a4b00); box-shadow: 0 8px 0 #5c3200, 0 14px 24px rgba(0, 0, 0, .5); }
+/* 작전 버튼 (번트 · 도루): 구종 버튼과 같은 자리. 켜면 노랗게 */
+.tac button { min-width: 104px; font-size: 17px; color: #fff; background: rgba(10, 16, 38, .84); border: 2px solid #39446f; border-radius: 12px; padding: 7px 12px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
+.tac button[aria-pressed="true"] { background: var(--amber); border-color: #ffd98a; color: #1b1400; }
+.tac button:disabled { opacity: .45; cursor: default; }
+.tac[hidden] { display: none; }
+/* 다시보기: 버튼을 모두 치우고 왼쪽 위에 표시만 남긴다 */
+.rp-tag { position: absolute; left: 12px; top: 10px; pointer-events: none; font-size: 13px; color: #fff; background: rgba(10, 16, 38, .78); border-radius: 10px; padding: 4px 12px; }
+.rp-tag[hidden] { display: none; } .rp-tag b { font-family: var(--fl); color: #ff6b6b; margin-right: 6px; animation: rpblink 1s steps(2) infinite; }
+@keyframes rpblink { 50% { opacity: .35; } }
+#scr-game.rp .ctl-left, #scr-game.rp .ctl-right, #scr-game.rp .g-menu, #scr-game.rp .song-chip, #scr-game.rp .timing, #scr-game.rp .callout { visibility: hidden; }   /* display 로 숨기면 다시 나타날 때 지난 글자가 한 번 더 튀어나온다 */
 .ctl-left { position: absolute; left: 14px; bottom: 18px; display: flex; flex-direction: column; gap: 7px; }
 .pt { display: flex; align-items: center; gap: 8px; min-width: 132px; font-size: 17px; color: #fff; background: rgba(10, 16, 38, .84); border: 2px solid #39446f; border-radius: 12px; padding: 7px 12px; cursor: pointer; touch-action: manipulation; }
 .pt i { width: 12px; height: 12px; border-radius: 50%; background: var(--pc); flex: 0 0 auto; }
@@ -769,3 +780,29 @@ button.card:hover { transform: translateY(-4px); }
   .cap-say.in { animation: none; }
   .flip-in, .mcard, button.card, .team { transition: none; }
 }
+
+/* ---------- 난이도 · 가을야구 · 미션 ---------- */
+.levels { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; margin-top: 10px; font-size: 15px; color: var(--dim); }
+.levels button { font-size: 15px; color: #fff; background: rgba(10, 16, 38, .6); border: 2px solid var(--line); border-radius: 999px; padding: 4px 16px; cursor: pointer; }
+.levels button[aria-pressed="true"] { background: var(--amber); border-color: #ffd98a; color: #1b1400; }
+.levels small { flex: 0 0 100%; text-align: center; font-size: 13px; }
+.bracket { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bracket li { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); gap: 2px 12px; align-items: center; padding: 9px 14px; background: var(--panel); border: 2px solid var(--line); border-radius: 14px; }
+.bracket li.now { border-color: var(--amber); } .bracket li.wait { opacity: .6; }
+.bracket b { font-weight: 400; } .bracket .vs2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.bracket .vs2 i { font-style: normal; font-family: var(--fl); font-weight: 900; font-size: 20px; color: var(--amber); }
+.bracket .vs2 .win { color: var(--amber); } .bracket small { grid-column: 2; color: var(--dim); font-size: 13px; }
+@media (max-width: 520px) { .bracket li { grid-template-columns: 1fr; } .bracket small { grid-column: 1; } }
+.mvp { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 16px; background: linear-gradient(100deg, rgba(255, 180, 31, .28), rgba(255, 180, 31, .06)); border: 2px solid var(--amber); text-align: left; }
+.mvp canvas { flex: 0 0 auto; width: 92px; height: 112px; } .mvp p { margin: 0; } .mvp h4 { margin: 0; font-family: var(--fd); font-weight: 400; font-size: 26px; color: #fff; }
+.titles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; text-align: left; font-size: 14.5px; }
+.titles li { display: flex; gap: 8px; align-items: baseline; padding: 4px 10px; border-radius: 10px; background: rgba(255, 255, 255, .06); } .titles em { font-style: normal; color: var(--dim); flex: 0 0 3.4em; } .titles b { font-weight: 400; color: #fff; } .titles span { margin-left: auto; color: var(--amber); }
+.titles li.me { background: rgba(255, 180, 31, .18); }
+#champCv { display: block; width: 100%; height: auto; border-radius: 16px; }
+.miss { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.miss li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, .06); }
+.miss b { font-weight: 400; color: #fff; } .miss em { font-style: normal; color: var(--amber); font-size: 14px; }
+.miss .bar { grid-column: 1; height: 8px; border-radius: 99px; background: rgba(255, 255, 255, .13); overflow: hidden; } .miss .bar i { display: block; height: 100%; background: var(--amber); }
+.miss .btn { grid-column: 2; grid-row: 1 / 3; } .miss .ok { grid-column: 2; grid-row: 1 / 3; color: #7dff9b; }
+#result .panel > .tblwrap { align-self: stretch; max-width: 100%; }   /* 좁은 화면: 표가 창 밖으로 넘치지 않고 그 안에서 옆으로 밀린다 */
+.mvp { max-width: 100%; align-self: center; }

@@ -434,10 +434,11 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
 
     /* 카메라 */
     const cam = { right: [1, 0, 0], up: [0, 0, 1], back: [0, -1, 0], light: [0, 0, 1], W: 1, H: 1 };
-    function begin(w, h, vx, vy, vw, vh) {
+    function begin(w, h, vx, vy, vw, vh, night) {
       cam.W = w; cam.H = h;
       gl.viewport(vx, vy, vw, vh); gl.enable(gl.SCISSOR_TEST); gl.scissor(vx, vy, vw, vh);
-      gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (night) gl.clearColor(0.075, 0.095, 0.17, 1); else gl.clearColor(0, 0, 0, 0); gl.clearDepth(1);      // night: 하늘 그림이 없는 쪽(홈 뒤)까지 보이는 다시보기
+       gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       st.mode = st.lit = st.out = st.dither = -1; set1('dither', U.uDither, 1); bound = null;
@@ -448,12 +449,13 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
     function setFieldCam(c, near, far) {
       fcam = c;
       const s = Math.sin(c.tilt), k = Math.cos(c.tilt), W = cam.W, H = cam.H;
-      const r1 = [0, s, k, c.D * s - c.H * k], rd = [0, k, -s, c.D * k + c.H * s];
+      const cw = Math.cos(c.yaw || 0), sw = Math.sin(c.yaw || 0), ex = c.X || 0, fw = c.D * cw - ex * sw;      // yaw: 카메라가 옆으로 돌아간 각도 (다시보기에서만 쓴다)
+      const r0 = [cw, -sw, 0, -ex * cw - c.D * sw], r1 = [s * sw, s * cw, k, fw * s - c.H * k], rd = [k * sw, k * cw, -s, fw * k + c.H * s];
       const sx = 2 * c.f / W, ox = 2 * c.cx / W - 1, sy = 2 * c.f / H, oy = 1 - 2 * c.cy / H, A = (far + near) / (far - near), B = -2 * far * near / (far - near);
-      const rows = [[sx + 0, ox * rd[1], ox * rd[2], ox * rd[3]], [0, sy * r1[1] + oy * rd[1], sy * r1[2] + oy * rd[2], sy * r1[3] + oy * rd[3]], [0, A * rd[1], A * rd[2], A * rd[3] + B], [0, rd[1], rd[2], rd[3]]];
+      const rows = [r0.map((v, i) => sx * v + ox * rd[i]), r1.map((v, i) => sy * v + oy * rd[i]), rd.map((v, i) => A * v + (i === 3 ? B : 0)), rd];
       for (let r = 0; r < 4; r++) for (let q = 0; q < 4; q++) vp[q * 4 + r] = rows[r][q];
       gl.uniformMatrix4fv(U.uVP, false, vp);
-      cam.right = [1, 0, 0]; cam.up = [0, s, k]; cam.back = [0, -k, s]; setLight();
+      cam.right = [cw, -sw, 0]; cam.up = [s * sw, s * cw, k]; cam.back = [-k * sw, -k * cw, s]; setLight();
     }
     // 평행 투영: 그림 좌표(x 오른쪽, y 위, z 보는 쪽)의 한 칸이 sc 픽셀, 원점이 화면의 (ox, oy)
     function setOrtho(ox, oy, sc) {
@@ -631,7 +633,8 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
           let dir, bl;
           if (fig) { dir = norm(b.d3 ? b.d3 : [b.v[0], -b.v[1], 0]); bl = b.d3 || clip ? Art.BAT_LEN : Math.max(12, Math.hypot(b.v[0], b.v[1])); } else { dir = [Math.cos(b.ang), -Math.sin(b.ang), 0]; bl = (b.len || 62) * 0.8; }
           // 두 손으로 쥐기: 아래 손(왼손)과 위 손(오른손)을 방망이 손잡이에 나란히 붙이고, 손목 · 팔꿈치를 거기에 맞춘다
-          const GAP = 2.05, grip = mdl.grip; let mid = mixv(hand.L, hand.R, 0.5);
+          const GAP = 2.05, TOP = GAP + (b.slide || 0) * 11, grip = mdl.grip;      // TOP: 번트 때 위 손이 올라간 자리
+          let mid = mixv(hand.L, hand.R, 0.5);
           // 준비 자세: 두 손을 뒤쪽 어깨 앞으로 올린다 (휘두르기 시작하면 실제 동작의 자리로 돌아간다)
           if (clip && P.clip[0] === 'swing') { const k = 1 - sstep(0.02, 0.34, P.clip[1]), T0 = add(arm.R.S, add(mul(UP, READY_AT[0]), add(mul(W3, READY_AT[1]), mul(S3, READY_AT[2])))); mid = mixv(mid, T0, k * 0.85); }
           if (grip) {
@@ -639,7 +642,7 @@ bat: mesh(latheMesh([[-0.15, 0.01], [-0.15, 1.9], [-0.143, 2.15], [-0.132, 2.15]
             for (let it = 0; it < 4; it++) {
               let off1 = [0, 0, 0];
               ['L', 'R'].forEach((k) => {
-                const sf = k === 'L' ? '_l' : '_r', A = arm[k], q = grip[k === 'L' ? 'l' : 'r'], jh = Jn('hand' + sf), C = add(mid, mul(dir, k === 'L' ? -GAP : GAP));
+                const sf = k === 'L' ? '_l' : '_r', A = arm[k], q = grip[k === 'L' ? 'l' : 'r'], jh = Jn('hand' + sf), C = add(mid, mul(dir, k === 'L' ? -GAP : TOP));
                 const rc = sub(q.c, jh), g0 = norm(q.g), a0 = norm(sub(rc, mul(g0, dot(rc, g0)))), n0 = cross(g0, a0), E = got[k] ? got[k].E : A.E;
                 let t = perp(norm(sub(C, E))); if (len(t) < 0.15) t = perp(norm(sub(C, A.S))); t = norm(t); const n1 = cross(dir, t);
                 const col = (i) => add(add(mul(dir, g0[i]), mul(t, a0[i])), mul(n1, n0[i])), Rg = [col(0), col(1), col(2)], want = sub(C, ap(Rg, rc));
@@ -944,10 +947,10 @@ const sm = gearM('seam');
   function scene(R, s) {
     const cv = R.canvas, pw = Math.round(s.W * s.dpr), ph = Math.round(s.H * s.dpr);
     if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
-    R.begin(s.W, s.H, 0, 0, pw, ph);
-    R.setFieldCam(s.cam, 2, 14000);
+    R.begin(s.W, s.H, 0, 0, pw, ph, s.world);
+    R.setFieldCam(s.cam, s.world ? 1 : 2, 14000);
     R.drawPark(s);
-    const c = R.cam, sh = [];
+    const sh = [], c = s.world ? { right: [1, 0, 0], up: [0, 0, 1], back: [0, -1, 0] } : R.cam;      // 다시보기(world): 선수는 카메라를 따라 돌지 않고 경기장 안의 방향 그대로 선다
     s.chars.forEach((e) => { const u = e.sc / e.k, wd = e.fig && e.pose.fL ? 16 + Math.abs(e.pose.fL[0] - e.pose.fR[0]) * 0.55 : 23; sh.push({ x: e.x + (e.fig ? (e.pose.fL[0] + e.pose.fR[0]) / 2 * u * (e.mir ? -1 : 1) : 0), y: e.y, z: e.z, rx: wd * u, ry: Math.max(wd * u * 0.32, 5 * u / Math.max(0.2, Math.sin(s.cam.tilt) + 0.22)), a: 0.26 * (e.alpha == null ? 1 : e.alpha), len: 52 * u }); });
     (s.balls || []).forEach((b) => sh.push({ x: b.pos[0], y: b.pos[1], z: 0, rx: Math.max(2 / b.k0, 0.2), ry: Math.max(2 / b.k0, 0.2) * 0.6, a: 0.28 }));
     R.shadows(sh);
@@ -963,7 +966,8 @@ const sm = gearM('seam');
         h.x = e.x; h.y = e.y; heads[id] = h; seen[id] = 1; e.yaw = h.yaw;
       }
       if (e.held) e.ballR = 2.3 / (u * e.k);      // 작게 보이는 선수의 공도 보이게
-      R.figure({ X: mul(c.right, e.mir ? -u : u), Y: mul(c.up, u), Z: mul(c.back, u), O: [e.x, e.y, e.z || 0] }, e);
+      const tn = e.turn && e.yaw == null ? -1 : 1;      // 다시보기의 포수는 마운드 쪽을 본다
+      R.figure({ X: mul(c.right, (e.mir ? -u : u) * tn), Y: mul(c.up, u), Z: mul(c.back, u * tn), O: [e.x, e.y, e.z || 0] }, e);
     });
     Object.keys(heads).forEach((k) => { if (!seen[k]) delete heads[k]; });
     (s.balls || []).forEach((b) => R.ball(b.pos, b.r / b.k));

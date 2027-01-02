@@ -381,8 +381,9 @@ const Cast = (() => {
   // 앞선 타석의 결과 (타자를 소개할 때 캐스터가 덧붙인다)
   const LAST = {
     K: '앞선 타석에서는 삼진으로 물러났습니다.', BB: '앞선 타석에서는 볼넷을 골라냈습니다.', H1: '앞선 타석에 안타가 있습니다.', H2: '앞선 타석에 2루타가 있습니다.', H3: '앞선 타석에 3루타가 있습니다.',
-    HR: '앞선 타석에 홈런이 있습니다.', GO: '앞선 타석에서는 땅볼로 물러났습니다.', FO: '앞선 타석에서는 뜬공으로 물러났습니다.', DP: '앞선 타석에서는 병살타가 나왔습니다.', SF: '앞선 타석에 희생플라이가 있습니다.', E: '앞선 타석에서는 상대 실책으로 나갔습니다.',
+    HR: '앞선 타석에 홈런이 있습니다.', GO: '앞선 타석에서는 땅볼로 물러났습니다.', FO: '앞선 타석에서는 뜬공으로 물러났습니다.', DP: '앞선 타석에서는 병살타가 나왔습니다.', SF: '앞선 타석에 희생플라이가 있습니다.', SB: '앞선 타석에서는 희생번트를 댔습니다.', E: '앞선 타석에서는 상대 실책으로 나갔습니다.',
   };
+  const SERIES = ['와일드카드 결정전,', '준플레이오프,', '플레이오프,', '한국시리즈,'];   // 가을야구
   const PAN = ['오늘 첫 타석입니다.', '오늘 두 번째 타석입니다.', '오늘 세 번째 타석입니다.', '오늘 네 번째 타석입니다.', '오늘 다섯 번째 타석입니다.'];
   const ASK = ['어떻게 보셨습니까?', '지금 장면, 어떻게 보셨어요?', '위원님은 어떻게 보셨습니까?'], ACK = ['네.', '그렇군요.', '그렇습니다.', '네, 맞습니다.', '말씀 듣고 보니 그렇네요.'];   // 캐스터가 해설위원에게 묻는 말, 받아 주는 말
   // 시즌 기록을 읽을 때 쓰는 말
@@ -429,6 +430,7 @@ const Cast = (() => {
     thru: (n) => `오늘 ${n}회까지`, ra: (n) => (n ? `${n}실점.` : '무실점.'),
     teamC: (t) => `${t.nick},`, tAvg: (t) => `${t.nick}의 팀 타율,`, tEra: (t) => `${t.nick}의 팀 방어율,`,
     rankNow: (n) => `현재 리그 ${n}위입니다.`, rankIs: (n) => `리그 ${n}위입니다.`,
+    nth: (n) => `${n}차전입니다.`,
     cBat: (t) => `타격은 ${t.nick} 쪽이 조금 앞서 있네요.`,
   };
   // 수비수 이름이 들어가는 조각. fdef(이름, 나올 수 있는 수비수들, 글)
@@ -459,7 +461,8 @@ const Cast = (() => {
     pbp.push(S.runsIn(MAX_RUNS + 1), ...KK, ...HH, ...NONE, ...NONE_P, ...Object.values(LAST), ...PAN, ...ASK, ...ACK, ...AFTER, ...ONCE, ...HOLE, ...HOME1.filter(Boolean), ...HOMEN);
     Object.values(DIR).forEach((x) => pbp.push(...Object.values(x)));
     RBI.forEach((x) => { if (x) pbp.push(...x.filter(Boolean)); });
-    for (let inn = 1; inn <= 9; inn++) for (const half of [0, 1]) pbp.push(S.inn({ inn, half }), S.innEnd(inn, half));
+    pbp.push(...SERIES); for (let n = 1; n <= 7; n++) pbp.push(S.nth(n));
+    for (let inn = 1; inn <= 15; inn++) for (const half of [0, 1]) pbp.push(S.inn({ inn, half }), S.innEnd(inn, half));
     for (let a = 0; a <= MAX_SCORE; a++) for (let b = 0; b <= a; b++) pbp.push(S.score([a, b]));
     for (let n = 0; n < 3; n++) bs.forEach((b) => pbp.push(S.sa(n, b), S.saC(n, b)));
     for (let n = 1; n < 3; n++) { pbp.push(S.outs(n), S.outsC(n)); bs.forEach((b) => pbp.push(S.outsOn(n, b))); }
@@ -549,13 +552,14 @@ const Cast = (() => {
       if (m.pn >= 0) m.pn++;
       if (d.end === 'K') { m.k[f]++; m.kk[f]++; m.ab[t][i]++; m.ch = 0; mark(m, t, i, 'K'); }
       else if (d.end === 'BB') { m.kk[f] = 0; mark(m, t, i, 'BB'); }
+    } else if (name === 'bunt3') { m.k[f]++; m.kk[f]++; m.ab[t][i]++; m.ch = 0; mark(m, t, i, 'K');
     } else if (name === 'result') {
       const r = d.res, hit = r.type === 'HIT' || r.type === 'HR';
       m.kk[f] = 0;
-      if (!r.sac) m.ab[t][i]++;
+      if (!r.sac && !r.sacB) m.ab[t][i]++;
       if (hit) { m.h[t][i]++; m.hi++; m.ch++; } else m.ch = 0;
       if (r.type === 'HR') m.hr[t][i]++;
-      mark(m, t, i, r.type === 'HR' ? 'HR' : r.type === 'HIT' ? 'H' + Math.min(r.nb || 1, 3) : r.type === 'E' ? 'E' : r.dp ? 'DP' : r.sac ? 'SF' : r.caught ? 'FO' : 'GO');
+      mark(m, t, i, r.type === 'HR' ? 'HR' : r.type === 'HIT' ? 'H' + Math.min(r.nb || 1, 3) : r.type === 'E' ? 'E' : r.dp ? 'DP' : r.sac ? 'SF' : r.sacB ? 'SB' : r.caught ? 'FO' : 'GO');
     }
     // 점수가 났으면 흐름을 읽는다 (공격 팀 쪽에서 본 앞뒤)
     if (name === 'result' || (name === 'pitch' && d.scored)) {
@@ -996,7 +1000,12 @@ const Cast = (() => {
   const EV = {
     start(d) {
       topics = {}; chatEnd = 0;
-      const mt = S.match(d.away, d.home);
+      const mt = S.match(d.away, d.home), ps = d.post;
+      if (ps || tap) {   // 가을야구: 어느 시리즈의 몇 차전인지부터 알린다
+        chat([['pbp', [P('startp', ['야구팬 여러분, 안녕하십니까.', '안녕하십니까.']), SERIES[ps ? ps.k : 0], S.nth(ps ? ps.n : 1), mt]],
+          ['col', C('startpc', ['가을야구는 분위기 싸움이에요. 선취점이 정말 중요합니다.', '단기전은 실수 하나로 갈리거든요. 집중해야 됩니다.', '큰 경기일수록 기본에 충실한 팀이 이깁니다.', '네, 오늘 같은 날은 공 하나하나가 다 승부예요.'])]], { pri: 2, ttl: 4000, hold: 11000 });
+        if (!tap) return;
+      }
       const hi = P('start', [['야구팬 여러분, 안녕하십니까.', mt], ['안녕하십니까.', mt], ['안녕하십니까.', S.versus(d.away, d.home), '경기 시작합니다!'], [mt, '지금 시작합니다.']]);
       const re = C('start', ['네, 안녕하십니까.', '네, 반갑습니다.', '네, 안녕하세요. 좋은 경기 기대해 보겠습니다.', '네, 안녕하십니까. 오늘은 선취점이 중요해 보여요.']);
       // 첫인사에 이어 순위나 팀 기록을 놓고 한 번 주고받은 뒤에 첫 타자를 소개한다
@@ -1021,7 +1030,8 @@ const Cast = (() => {
       const nm = S.name(d.bt.name), o = S.ord(d.order), b = d.bases, full = b[0] && b[1] && b[2], risp = b[1] || b[2], any = b[0] || risp, team = atBat(d);
       const behind = d.half ? d.R[0] - d.R[1] : d.R[1] - d.R[0], onBase = b.filter(Boolean).length, all = !!tap;   // behind: 공격 팀이 뒤진 점수 (0 은 동점)
       const lines = {
-        last: () => [S.inn(d), S.last(team), '선두 타자,', nm],   // 연장전이 없어서 9회가 마지막이다
+        last: () => [S.inn(d), S.last(team), '선두 타자,', nm],   // 9회 이후에 뒤지고 있으면 마지막 공격이다
+        ext: () => [P('ext', ['승부는 연장으로 갑니다.', '연장전에 들어갑니다.', '아직 승부가 나지 않았습니다. 연장전입니다.']), S.inn(d), '선두 타자,', nm],
         first: () => [S.inn(d), S.attack(team), '마운드에는,', S.name(d.pit.name), '선두 타자,', nm],   // 1회에는 선발 투수도 알린다
         lead: () => P('lead', [[S.inn(d), S.attack(team), '선두 타자,', nm], [S.inn(d), S.attack(team), o, nm], [S.inn(d), '선두 타자,', o, nm]]),
         wo: () => P('wo', [['끝내기 기회입니다.', '타석에는,', nm], ['안타 하나면 경기가 끝납니다.', o, nm]]),
@@ -1031,13 +1041,15 @@ const Cast = (() => {
         on: () => P('on1', [[S.saC(d.outs, b), o, nm], [S.saC(d.outs, b), '타석에는,', nm], [o, nm], ['타석에는,', nm], on(d.outs && !toldOuts) && [S.outsOn(d.outs || 1, b), o, nm]]),
         none: () => P('bat', [[o, nm], ['타석에는,', nm], ['타석에는,', o, nm], ['다음 타자,', nm], on(d.outs && !toldOuts) && [S.outsC(d.outs || 1), o, nm], on(!toldOuts) && [NONE[d.outs], nm]]),
       };
-      if (all) Object.keys(lines).forEach((k) => { if (any || /^(last|first|lead|none)$/.test(k)) say('pbp', lines[k]()); });   // 주자가 없으면 주자를 말하는 줄은 건너뛴다
-      const key = d.lead && d.inn >= 9 ? 'last' : d.lead && d.inn === 1 ? 'first' : d.lead ? 'lead' : d.half && d.inn >= 9 && behind === 0 && risp ? 'wo' : d.inn >= 9 && behind > 0 && behind <= onBase ? 'tying' : full ? 'full' : risp ? 'risp' : any ? 'on' : 'none';
+      if (all) Object.keys(lines).forEach((k) => { if (any || /^(last|ext|first|lead|none)$/.test(k)) say('pbp', lines[k]()); });   // 주자가 없으면 주자를 말하는 줄은 건너뛴다
+      const key = d.lead && d.inn === 10 && !d.half ? 'ext' : d.lead && d.inn >= 9 && behind > 0 ? 'last' : d.lead && d.inn === 1 ? 'first' : d.lead ? 'lead' : d.half && d.inn >= 9 && behind === 0 && risp ? 'wo' : d.inn >= 9 && behind > 0 && behind <= onBase ? 'tying' : full ? 'full' : risp ? 'risp' : any ? 'on' : 'none';
       const late = Math.max(0, chatEnd - Date.now());   // 앞의 이야기가 아직 끝나지 않았으면 그만큼 더 기다렸다가 소개한다
       if (!d.subbed) say('pbp', lines[key](), { pri: 2, ttl: (d.lead ? 12000 : 5000) + late });   // 앞의 결과 중계가 길면(득점 장면) 소개가 조금 늦게 나온다. 대타는 방금 소개했다
       toldOuts = false;
       const ttl = (d.lead ? 14000 : 7000) + late;
-      if (all) { pitIntro(d); innTalk(d); batChat(d); statLine(d); color(batterNote(d)); return; }
+      const EXTC = () => C('extc', ['이제는 한 점 싸움이에요. 선두 타자가 나가는 게 중요합니다.', '연장에서는 불펜이 버텨 줘야 됩니다.', '체력도 집중력도 여기서부터가 진짜예요.']);
+      if (all) { color(EXTC()); pitIntro(d); innTalk(d); batChat(d); statLine(d); color(batterNote(d)); return; }
+      if (d.lead && d.inn === 10 && !d.half) { color(EXTC(), 1, { gap: 0, ttl: 9000 }); return; }
       // 이닝의 첫 타자: 1회말에는 선발 투수, 그 뒤로는 가끔 오늘의 투수나 팀 기록, 경기 흐름을 놓고 주고받는다
       if (d.lead && (d.inn > 1 || d.half)) {
         const turns = d.inn === 1 ? pitIntro(d) : Math.random() < 0.6 ? innTalk(d) : null;
@@ -1132,13 +1144,28 @@ const Cast = (() => {
       if (is(d.s === 2 && d.b <= 1)) { color(C('p2', CNT.two), 0.25); told(); if (!all) return; }
       if (is(d.kind === 'swinging' && !d.fast)) color('변화구에 타이밍이 전혀 안 맞고 있어요.', 0.25);
     },
+    // 도루: 뛰는 순간 → 결과
+    steal0(d) { say('pbp', P('st0', ['주자 뜁니다!', '주자, 스타트!', '뛰었습니다!']), { pri: 3, cut: true, ttl: 900, hot: true }); },
+    steal(d) {
+      const x = d.st, all = !!tap, two = on(!x.b), three = on(x.b);
+      const good = () => P('stg', [two && '2루에서, 세이프!', two && '2루를 훔쳤습니다, 세이프!', three && '3루에서, 세이프!', three && '3루까지 훔칩니다, 세이프!', '도루 성공입니다!']);
+      const no = () => P('stn', [two && '2루에서 아웃! 도루 실패.', three && '3루에서 아웃! 도루 실패.', '포수의 송구가 정확했습니다, 아웃!', '태그 아웃! 뛰다가 잡힙니다.']);
+      if (all || x.ok) say('pbp', [good(), !all && d.outs < 3 && Math.random() < 0.4 && S.sa(d.outs, d.bases)], { pri: 3, ttl: 2000, hot: true });
+      if (all || !x.ok) say('pbp', [no(), !all && d.outs < 3 && S.outs(d.outs)], { pri: 3, ttl: 2000, hot: true });
+      if (all || x.ok) color(C('stgc', ['스타트가 정말 좋았어요.', '투수의 타이밍을 완전히 뺏었네요.', '발이 빠르니까 이런 게 되는 거죠.']), 0.8, { gap: 0 });
+      if (all || !x.ok) color(C('stnc', ['포수 송구가 완벽했습니다.', '조금 무리한 도루였어요.', '스타트가 늦었네요. 아쉽습니다.']), 0.8, { gap: 0 });
+    },
+    bunt3(d) { say('pbp', P('b3', ['스리번트 아웃!', '번트가 파울이 됩니다, 스리번트 아웃!']), { pri: 3, cut: true, ttl: 1500 }); color(C('b3c', ['투 스트라이크에서 번트는 부담이 크거든요.', '결국 번트에 실패했네요.']), 0.6); },
+    // 다시보기가 나온다
+    replay(d) { say('pbp', P('rp', ['느린 화면으로 다시 보시죠.', '다시 한번 보겠습니다.', '지금 장면, 다시 보시죠.']), { pri: 1, ttl: 1800 }); },
     contact(d) {
       const r = d.res, f = r.fielder, sp = sprayOf(r), dr = dirOf(sp), pl = pullOf(d.bt, sp), m = d.memo, first = !!m && m.pn === 1, outf = OUTF.includes(f);
       lastDir = dr;
       const vx = () => P('vx', ['때렸습니다!', '쳤습니다!', '받아쳤습니다!', on(pl > 0) && '끌어당겼습니다!', on(pl < 0) && '밀어 쳤습니다!', on(first) && '초구를 때렸습니다!', on(r.kind !== 'ground') && '걷어 올렸습니다!']);
       const v = () => P('v', ['때렸습니다.', '쳤습니다.', on(pl > 0) && '끌어당겼습니다.', on(pl < 0) && '밀어 쳤습니다.', on(first) && '초구를 때렸습니다.']);
       let line;
-      if (r.type === 'HR') line = [vx(), P('chr', ['큽니다!', '멀리 갑니다!', '큰 타구입니다!', '높이 떠서 날아갑니다!']), DIR.x[dr]];
+      if (r.bunt) line = P('bt', ['번트를 댑니다!', '번트, 굴립니다!', on(!d.bases.some(Boolean)) && '기습적으로 번트를 댑니다!']);
+      else if (r.type === 'HR') line = [vx(), P('chr', ['큽니다!', '멀리 갑니다!', '큰 타구입니다!', '높이 떠서 날아갑니다!']), DIR.x[dr]];
       else if (r.kind === 'ground') line = r.fielded ? P('cg', [[v(), F.gb(f)], F.gbTo(f), F.gbAt(f), F.roll(f), ['땅볼입니다.', F.to(f)]]) : [vx(), holeOf(sp), P('cgh', ['빠져나갑니다!', '뚫었습니다!', '내야를 빠져나갑니다!'])];
       else if (d.far) line = [vx(), P('cfar', ['큽니다!', '멀리 갑니다!', DIR.deep[dr], on(outf) && F.back(outf ? f : '중견수'), on(outf) && F.big(outf ? f : '중견수')])];
       else if (r.kind === 'line') line = P('cl', ['잘 맞은 타구!', '라인 드라이브!', '날카로운 타구!', [vx(), DIR.x[dr]]]);
@@ -1153,6 +1180,19 @@ const Cast = (() => {
       const from = (r.moves || []).filter((x) => x.to >= 4 && x.from >= 1 && x.from <= 3).map((x) => x.from);   // 홈을 밟은 주자가 있던 베이스
       const home = !r.runs ? '' : r.runs === 1 ? HOME1[from[0]] || HOMEN[0] : HOMEN[Math.min(r.runs, 3) - 1];
       let line, pri = 2;
+      if (r.bunt && r.type !== 'E') {   // 번트의 결과
+        line = all || r.type === 'HIT' ? [P('bth', ['번트 안타! 1루에서 세이프!', '번트 안타입니다! 발로 만들었습니다.']), r.runs > 0 && sc] : '';
+        if (all || r.caught) { line = P('btp', ['번트 타구가 떴습니다, 아웃.', '번트 실패, 뜬공이 됩니다.']); if (all) say('pbp', line); }
+        if (all || r.fc != null) { line = P('btf', ['앞선 주자를 잡습니다, 아웃!', '번트 실패, 앞선 주자가 아웃됩니다.']); if (all) say('pbp', line); }
+        if (all || r.sacB) { line = r.runs || all ? [P('btq', ['스퀴즈 번트 성공! 3루 주자 홈인!', '스퀴즈! 3루 주자가 들어옵니다!']), sc] : ''; if (all) say('pbp', line); if (all || !r.runs) line = P('bts', ['희생번트 성공, 주자를 보냅니다.', '보내기 번트 성공입니다.']); if (all) say('pbp', line); }
+        if (all || !line) line = P('bto', ['번트, 1루에서 아웃.', '번트를 댔습니다만, 1루에서 아웃.']);
+        toldOuts = r.type === 'OUT' && !r.runs && d.outs >= 1 && d.outs < 3;
+        say('pbp', [line, !all && toldOuts && S.outs(d.outs)], { pri: 3, ttl: 3000 });
+        if (all || r.sacB) color(C('btsc', ['자기 역할을 확실하게 해 줬어요.', '번트 하나가 한 점을 만들거든요.']), 0.7);
+        if (all || r.fc != null || r.caught) color(C('btfc', ['번트가 너무 강했어요. 힘을 빼고 댔어야죠.', '번트도 기본기거든요. 아쉽습니다.']), 0.7);
+        if (all || r.type === 'HIT') color(C('bthc', ['수비가 전혀 예상하지 못했어요.', '번트 위치가 정말 좋았습니다.']), 0.7);
+        return;
+      }
       if (r.type === 'HR') {
         const kind = S.hr(d.flow, r.runs);
         line = [P('rhr', [[of, kind], [kind, S.nameX(nm)], [S.nameX(nm), kind]]), t && t.hr === 2 && '오늘 두 번째 홈런!', S.score(d.R), d.flow === 'walkoff' ? '' : d.flow === 'tie' ? '승부는 원점으로 돌아갑니다.' : d.flow === 'more' ? '점수 차를 벌립니다.' : after(d)]; pri = 3;
@@ -1191,7 +1231,7 @@ const Cast = (() => {
       toldOuts = r.type === 'OUT' && !r.runs && d.outs >= 1 && d.outs < 3 && Math.random() < 0.75;
       say('pbp', [line, toldOuts && S.outs(d.outs)], { pri, ttl: 3000, hot: r.runs > 0 || r.type === 'HR' });
       const is = (c) => all || c;
-      const shr = d.sbat && d.sbat.hr >= 1 && d.sbat.hr <= MAX_HR ? d.sbat.hr : 0;   // 이 홈런까지 더한 시즌 홈런 수
+      const shr = !d.post && d.sbat && d.sbat.hr >= 1 && d.sbat.hr <= MAX_HR ? d.sbat.hr : 0;   // 이 홈런까지 더한 시즌 홈런 수
       if (is(r.type === 'HR')) {
         color(C('ohr', ['완벽한 스윙이었어요.', '실투를 놓치지 않았네요.', '맞는 순간 알 수 있었어요.', '타구 속도가 정말 엄청났어요.', on(hz > 0) && '좋아하는 코스로 들어왔거든요. 놓칠 리가 없죠.']), 1, { gap: 0, pri: 2, ttl: 9000, ask: true,
           more: (all || (shr && d.flow !== 'walkoff')) && [[of, S.hrNth(shr || 1)], C('ohr2', ['장타력이 정말 대단한 선수예요.', '중요할 때 한 방을 쳐 주네요.', '이 한 방으로 분위기가 확 바뀌었어요.'])] });
@@ -1209,6 +1249,7 @@ const Cast = (() => {
       if (is(r.type === 'HIT')) { color(C('o1b', ['결대로 잘 쳤어요.', '좋은 타격이었습니다.', '욕심 안 내고 가볍게 쳤죠.', on(pl < 0) && '밀어 친 타구였거든요. 좋은 타격입니다.', on(pl > 0) && '제대로 당겨 쳤어요.']), 0.3); if (!all) return; }
       if (is(r.type === 'E')) { color(C('oe', ['아쉬운 수비네요.', '서두르다가 놓쳤어요.']), 0.7, { gap: 4000 }); if (!all) return; }
       if (is(r.dp)) { color(C('odp', ['깔끔한 병살 수비였어요.', '투수를 도와주는 수비죠.']), 0.6, { gap: 4000 }); if (!all) return; }
+      if (is(r.gem)) { color(C('ogem', ['정말 대단한 수비입니다.', '첫 발이 좋았어요. 그래서 잡은 거죠.', '이건 안타가 될 타구였거든요. 투수가 고맙겠어요.']), 1, { gap: 0, pri: 2, ttl: 7000 }); if (!all) return; }
       if (is(r.caught && d.far)) { color(C('ocf', ['잘 맞았는데요, 아쉽습니다.', '조금만 더 뻗었으면 넘어갔죠.']), 0.6); if (!all) return; }
       if (is(r.type === 'OUT' && hz < 0)) { color(C('ocz', ['약한 코스를 건드렸어요.', '투수가 이긴 승부였습니다.']), 0.4); if (!all) return; }
       if (is(r.type === 'OUT')) color(C('oo', ['수비가 안정적이네요.', '기본에 충실한 수비였어요.', '수비 위치가 좋았죠.']), 0.15);
@@ -1230,6 +1271,10 @@ const Cast = (() => {
     end(d) {
       const [a, h] = d.R, win = a > h ? d.away : d.home, mine = a === h ? 0 : (a > h ? 0 : 1) === d.me ? 1 : -1, all = !!tap;
       say('pbp', a === h ? ['경기 종료.', S.score(d.R), '무승부입니다.'] : P('end', [['경기 종료!', S.score(d.R), S.win(win)], ['경기 끝났습니다!', '최종 스코어,', S.score(d.R), S.win(win)]]), { pri: 4, cut: true, ttl: 3000, hot: true });
+      if (all || (d.post && d.clinch)) {   // 시리즈가 끝났다
+        if (all || d.post.k === 3) say('pbp', P('endks', ['한국시리즈 우승! 정상에 오릅니다!', '우승을 확정 짓습니다! 한국시리즈 우승!']), { pri: 4, ttl: 9000, hot: true });
+        if (all || d.post.k < 3) say('pbp', P('endps', ['다음 시리즈로 올라갑니다!', '시리즈 승리를 확정 짓습니다!']), { pri: 4, ttl: 9000, hot: true });
+      }
       lastCol = Date.now();
       if (all || mine > 0) say('col', C('endw', ['정말 좋은 경기였습니다.', '투타 모두 좋았어요.']), { pri: 4, ttl: 9000 });
       if (all || mine < 0) say('col', C('endl', ['아쉽지만 다음 경기가 있으니까요.', '내일은 또 다를 겁니다.']), { pri: 4, ttl: 9000 });

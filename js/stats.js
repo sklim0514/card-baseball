@@ -2,10 +2,10 @@
 'use strict';
 
 const Stats = (() => {
-  // 타자 한 줄: [경기, 타석, 타수, 안타, 2루타, 3루타, 홈런, 타점, 득점, 볼넷, 삼진]
+  // 타자 한 줄: [경기, 타석, 타수, 안타, 2루타, 3루타, 홈런, 타점, 득점, 볼넷, 삼진, 도루, 도루 실패]
   // 투수 한 줄: [경기, 아웃, 피안타, 실점, 자책점, 볼넷, 탈삼진, 피홈런, 승, 패, 세이브, 홀드]
-  // (승·패·세이브·홀드는 시즌 기록에만 센다. 예전에 저장한 줄은 10칸이라, 읽을 때 0으로 채운다)
-  const BN = 11, PN = 12;
+  // (승·패·세이브·홀드는 시즌 기록에만 센다. 예전에 저장한 줄은 칸이 모자라서, 읽을 때 0으로 채운다)
+  const BN = 13, PN = 12;
   const zeros = (n) => Array.from({ length: n }, () => 0);
   const pad = (a, n) => { while (a.length < n) a.push(0); return a; };
   const drop = (list, who) => { const k = list.indexOf(who); if (k >= 0) list.splice(k, 1); };
@@ -49,6 +49,12 @@ const Stats = (() => {
     b[1]++; b[9]++; p[5]++; clear(box, t, i);
     if (scorer != null) { box.bat[t][scorer][8]++; b[7]++; run(box, t, scorer, !ue.includes(scorer)); drop(ue, scorer); }
   }
+  // 도루: 타순 who 의 주자. ok 가 아니면 주루사 (아웃 하나는 지금 투수의 이닝에 들어간다)
+  function steal(box, t, who, ok) {
+    const b = pad(box.bat[t][who], BN);
+    if (ok) { b[11]++; return; }
+    b[12]++; box.pit[1 - t][1]++; clear(box, t, who);
+  }
   /* ----- 선수 교체 ----- */
   // 타순 slot 의 타자(id)가 나갔다: 그 선수의 줄을 따로 두고, 새로 들어온 선수는 빈 줄에서 시작한다
   function batChange(box, t, slot, id) {
@@ -66,7 +72,7 @@ const Stats = (() => {
   function play(box, t, i, res) {
     const b = box.bat[t][i], p = box.pit[1 - t], ue = box.ue[t], moves = res.moves || [];
     clear(box, t, i);
-    b[1]++; if (!res.sac) b[2]++;
+    b[1]++; if (!res.sac && !res.sacB) b[2]++;      // 희생플라이와 희생번트는 타수에 넣지 않는다
     if (res.type === 'HIT' || res.type === 'HR') {
       b[3]++; p[2]++;
       if (res.type === 'HR') { b[6]++; p[7]++; } else if (res.nb === 2) b[4]++; else if (res.nb >= 3) b[5]++;
@@ -98,9 +104,9 @@ const Stats = (() => {
       // 타자: 지금 타순에 있는 선수와 바뀌어 나간 선수 모두 (타석에 서지 않았어도 득점이 있으면 뛴 경기다)
       const bats = gm.box.bat[t].map((row, i) => ({ id: gm.ids[t].bat[i], row })).concat(gm.box.out ? gm.box.out[t] : []);
       bats.forEach(({ id, row }) => {
-        if (!row[1] && !row[8]) return;
-        const a = T.bat[id] || (T.bat[id] = zeros(BN));
-        a[0]++; for (let k = 1; k < BN; k++) a[k] += row[k];
+        if (!row[1] && !row[8] && !row[11] && !row[12]) return;
+        const a = pad(T.bat[id] || (T.bat[id] = zeros(BN)), BN);
+        a[0]++; for (let k = 1; k < BN; k++) a[k] += row[k] || 0;
       });
       // 투수: 던진 차례대로. 승리·패전은 기록지에 적힌 투수에게 준다 (적힌 것이 없으면 첫 투수)
       const pits = (gm.box.pre ? gm.box.pre[t] : []).concat({ id: gm.ids[t].pit, row: gm.box.pit[t] });
@@ -135,9 +141,9 @@ const Stats = (() => {
   /* ----- 계산 ----- */
   // 타율 = 안타 ÷ 타수 · 출루율 = (안타 + 볼넷) ÷ 타석 · 장타율 = 루타 ÷ 타수 · OPS = 출루율 + 장타율
   function bat(a) {
-    const [g, pa, ab, h, d, t, hr, rbi, r, bb, so] = a || zeros(BN), tb = h + d + 2 * t + 3 * hr;
+    const [g, pa, ab, h, d, t, hr, rbi, r, bb, so, sb = 0, cs = 0] = a || zeros(BN), tb = h + d + 2 * t + 3 * hr;
     const obp = pa ? (h + bb) / pa : null, slg = ab ? tb / ab : null;
-    return { g, pa, ab, h, d, t, hr, rbi, r, bb, so, avg: ab ? h / ab : null, obp, slg, ops: obp == null || slg == null ? null : obp + slg };
+    return { g, pa, ab, h, d, t, hr, rbi, r, bb, so, sb, cs, avg: ab ? h / ab : null, obp, slg, ops: obp == null || slg == null ? null : obp + slg };
   }
   // 방어율(평균자책점) = 자책점 × 9 ÷ 이닝 · WHIP = (볼넷 + 피안타) ÷ 이닝
   function pit(a) {
@@ -196,5 +202,5 @@ const Stats = (() => {
   const f2 = (x) => (x == null ? '-' : x.toFixed(2));     // 방어율 3.45
   const ip = (outs) => `${Math.floor(outs / 3)}${['', '⅓', '⅔'][outs % 3]}`;   // 이닝 12⅓
 
-  return { BN, PN, newBox, upgrade, batChange, pitChange, decided, relief, strikeout, walk, play, halfEnd, idsOf, merge, bat, pit, team, table, players, batOf, pitOf, nameOf, f3, f2, ip };
+  return { BN, PN, newBox, upgrade, batChange, pitChange, decided, relief, strikeout, walk, steal, play, halfEnd, idsOf, merge, bat, pit, team, table, players, batOf, pitOf, nameOf, f3, f2, ip };
 })();
